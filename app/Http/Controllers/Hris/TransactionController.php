@@ -1,0 +1,654 @@
+<?php
+
+namespace App\Http\Controllers\Hris;
+
+use App\Services\Hris\AccessService;
+use App\Services\Hris\AuditService;
+use App\Services\Hris\EmployeeScope;
+use App\Services\Hris\FieldRules;
+use App\Services\Hris\HrisTime;
+use App\Services\Hris\PolicyService;
+use App\Services\Hris\SalaryVault;
+use App\Services\Hris\SchemaService;
+use App\Services\Hris\SessionService;
+use App\Services\Hris\Transactions\Module;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Transactions with approval: Open → Approved → Posted, and Canceled. Both the employee of today and the organization in
+ * the transaction must be in the data scope of the user. Posting changes employee and payroll data; a type can only be
+ * posted when its posting rules are on the server. Until then posting is refused, so nothing stops halfway.
+ */
+class TransactionController extends HrisController
+{
+    private const LIST = ['transactions.id', 'transactions.type', 'transactions.number', 'transactions.company_code', 'transactions.location_code', 'transactions.department_code',
+        'transactions.job_level_code', 'transactions.transaction_date', 'transactions.effective_date', 'transactions.effective_to', 'transactions.period', 'transactions.reason_code',
+        'transactions.description', 'transactions.status', 'transactions.is_historical', 'transactions.version', 'transactions.created_at', 'transactions.approved_at', 'transactions.posted_at',
+        'transactions.canceled_at', 'employees.employee_no', 'employees.full_name'];
+
+    /** action => [button, status before, status after, reason needed] */
+    private const PCN = '/employee_movement';
+
+    private const SK = '/trn_personal_salary';
+
+    private const ACTIONS = [
+        'approve' => ['Approve', 'Open', 'Approved', false],
+        'unapprove' => ['Approve', 'Approved', 'Open', true],
+        'cancel' => ['Edit', 'Open', 'Canceled', true],
+        'post' => ['Post', 'Approved', 'Posted', false],
+        'unpost' => ['Unpost', 'Posted', 'Approved', true],
+    ];
+
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope,
+        private SchemaService $schema, private FieldRules $rules, private PolicyService $policies, private SalaryVault $vault)
+    {
+        parent::__construct($sessions, $audit, $access);
+    }
+
+    /** The transactions this user can open, with their fields and buttons. */
+    public function types(Request $request)
+    {
+        $u = $this->user($request);
+        $out = [];
+        foreach (array_keys(config('hris_transactions')) as $type) {
+            $s = $this->schema->transaction($type);
+            if ($this->access->canOpen($u, $s['menus']['open'])) {
+                $out[] = ['type' => $type, 'title' => $s['title'], 'fields' => $s['fields'], 'posting' => isset(config('hris_transactions')[$type]['module']),
+                    'defaults' => isset(config('hris_transactions')[$type]['module']) ? app(config('hris_transactions')[$type]['module'])->defaults() : [],
+                    'buttons' => array_values(array_filter(['Add', 'Edit', 'Approve', 'Post', 'Unpost'], fn ($b) => $this->access->canUse($u, $s['menus']['edit'], $b)))];
+            }
+        }
+
+        return $this->ok($out);
+    }
+
+    public function index(Request $request)
+    {
+        $v = $request->validate([
+            'type' => ['required', 'string', 'max:100'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'employee_no' => ['nullable', 'string', 'max:30'],
+            // one status or several, comma separated (the list "To process" = Open,Approved; server paging 07-12-2026)
+            'status' => ['nullable', 'regex:/^(Open|Approved|Posted|Canceled)(,(Open|Approved|Posted|Canceled))*$/'],
+            'period' => ['nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d'],
+            'with_data' => ['nullable', 'in:1'],
+            'sort' => ['nullable', 'string', 'max:300'],
+            'page' => ['nullable', 'integer', 'between:1,100000'],
+            'limit' => ['nullable', 'integer', 'between:1,200'],
+            'counts' => ['nullable', 'in:1'],
+        ]);
+        [$s] = $this->known($v['type']);
+        $this->allow($request, $v['type'], $s['menus']['open']);
+        $limit = (int) ($v['limit'] ?? 50);
+        $q = $this->scope->transactions($this->user($request))->where('transactions.type', $v['type'])
+            ->when($v['period'] ?? null, fn ($q, $x) => $q->where('transactions.period', $x))
+            ->when($v['date_from'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '>=', $x))
+            ->when($v['date_to'] ?? null, fn ($q, $x) => $q->where('transactions.transaction_date', '<=', $x))
+            // the records of one employee (for example in self service): exact and indexed, much lighter than a search
+            ->when($v['employee_no'] ?? null, fn ($q, $x) => $q->where('employees.employee_no', $x));
+        if (($v['search'] ?? '') !== '') {
+            $like = '%'.addcslashes($v['search'], '%_\\').'%';
+            $q->where(fn ($w) => $w->where('transactions.number', 'like', $like)->orWhere('employees.employee_no', 'like', $like)
+                ->orWhere('employees.full_name', 'like', $like)->orWhere('transactions.subject_name', 'like', $like));
+        }
+        // the number of records of each status, for the status filter (the user, 03-12-2026)
+        $counts = isset($v['counts']) ? (clone $q)->groupBy('transactions.status')->pluck(DB::raw('count(*) as n'), 'transactions.status') : null;
+        $q->when($v['status'] ?? null, fn ($q, $x) => $q->whereIn('transactions.status', explode(',', $x)));
+        // with the counts the total is known without a second scan of the transactions (load test 03-12-2026)
+        $total = $counts !== null ? (int) (isset($v['status']) ? collect(explode(',', $v['status']))->sum(fn ($x) => (int) ($counts[$x] ?? 0)) : $counts->sum()) : (clone $q)->count('transactions.id');
+        // who made each record, for the lists (the user, 03-12-2026)
+        $q->leftJoin('users as creator', 'creator.id', '=', 'transactions.created_by');
+        self::sorted($q, $v['sort'] ?? null, ['number' => 'transactions.number', 'employee_no' => 'employees.employee_no', 'full_name' => 'employees.full_name',
+            'transaction_date' => 'transactions.transaction_date', 'status' => 'transactions.status', 'created_at' => 'transactions.created_at']);
+        $rows = $q->orderByDesc('transactions.transaction_date')->orderByDesc('transactions.id')
+            ->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)
+            ->get(isset($v['with_data']) ? [...self::LIST, 'transactions.employee_id', 'transactions.data', 'transactions.cancel_reason', 'creator.name as created_by_name'] : [...self::LIST, 'creator.name as created_by_name']);
+        if (isset($v['with_data'])) {
+            $rows->each(function ($r) use ($s) {
+                $r->data = (object) array_intersect_key($this->opened($r, 'data'), $s['fields']);
+                unset($r->employee_id);
+            });
+        }
+
+        return $this->ok(['total' => $total, 'rows' => $rows] + ($counts ? ['counts' => $counts] : []));
+    }
+
+    /**
+     * The order of a list page: "column:asc,column:desc", only the columns of the list (server paging, the user, 07-12-2026).
+     *
+     * @param  array<string, string|Closure>  $cols
+     */
+    private static function sorted($q, ?string $sort, array $cols): bool
+    {
+        $done = false;
+        foreach (array_filter(explode(',', (string) $sort)) as $part) {
+            [$k, $d] = array_pad(explode(':', $part, 2), 2, 'asc');
+            $c = $cols[$k] ?? null;
+            if ($c === null) {
+                continue;
+            }
+            $dir = $d === 'desc' ? 'desc' : 'asc';
+            $c instanceof \Closure ? $c($q, $dir) : $q->orderBy($c, $dir);
+            $done = true;
+        }
+
+        return $done;
+    }
+
+    public function show(Request $request, string $id)
+    {
+        [$s, , $type] = $this->typeOf((int) $id);
+        $this->allow($request, $type, $s['menus']['open']);
+
+        return $this->ok($this->view($this->row($request, (int) $id)));
+    }
+
+    /** What the form shows of the chosen employee before saving, such as the existing PTKP (the user, 04-12-2026). */
+    public function hint(Request $request)
+    {
+        $v = $request->validate(['type' => ['required', 'string', 'max:100'], 'employee_no' => ['required', 'string', 'max:30']]);
+        [$s, $t] = $this->known($v['type']);
+        $this->allow($request, $v['type'], $s['menus']['open']);
+        $e = $this->scope->employees($this->user($request))->where('employees.employee_no', $v['employee_no'])->first(['employees.*']);
+        if (! $e) {
+            throw new HrisStop(404, 'NOT_FOUND', 'This employee is not found.');
+        }
+
+        return $this->ok(isset($t['module']) ? app($t['module'])->hint($e) : []);
+    }
+
+    /** the next automatic number, or the number the user typed when the numbering is Manual (the user, 05-12-2026: every setup is settable) */
+    private function number(array $setting, string $type, string $date, ?string $typed): string
+    {
+        if (($this->policies->numbering($setting[0], $setting[1])['method'] ?? 'Automatic') !== 'Manual') {
+            return $this->policies->nextNumber($setting[0], $setting[1], $type, $date);
+        }
+        $typed = trim((string) $typed);
+        if ($typed === '') {
+            throw ValidationException::withMessages(['number' => ['Enter the number: the numbering of this transaction is Manual (Personnel Policy › Numbering).']]);
+        }
+        if ($this->db()->table('transactions')->where('type', $type)->where('number', $typed)->lockForUpdate()->exists()) {
+            throw ValidationException::withMessages(['number' => ['This number is already used.']]);
+        }
+
+        return $typed;
+    }
+
+    public function store(Request $request)
+    {
+        $v = $request->validate([
+            'type' => ['required', 'string', 'max:100'],
+            'employee_no' => ['required', 'string', 'max:30'],
+            'request_id' => ['required', 'uuid'],
+            'data' => ['required', 'array', 'max:100'],
+            // the number typed by the user when the numbering of this kind is Manual (Personnel Policy › Numbering)
+            'number' => ['nullable', 'string', 'max:40', 'regex:~^[A-Za-z0-9/._-]+$~'],
+        ]);
+        $type = $v['type'];
+        [$s, $t] = $this->known($type);
+        $this->allow($request, $type, $s['menus']['edit'], 'Add');
+        $me = $this->user($request);
+        $requestId = strtolower($v['request_id']);
+        $save = fn () => $this->atomic(function () use ($request, $v, $type, $s, $t, $me, $requestId) {
+            if ($done = $this->alreadySaved($request, $requestId, $type, $v['employee_no'])) {
+                return [$done, 200];
+            }
+            $e = $this->scope->employees($me)->where('employees.employee_no', $v['employee_no'])->lockForUpdate()->first(['employees.*']);
+            if (! $e) {
+                throw ValidationException::withMessages(['employee_no' => ['This employee is not found.']]);
+            }
+            $data = $this->checked($s, $t, $v['data'], [], $e, null, true);
+            $cols = $this->columns($e->id, $t, $data);
+            $id = $this->db()->table('transactions')->insertGetId($cols + [
+                'type' => $type, 'employee_id' => $e->id, 'request_id' => $requestId,
+                'number' => isset($t['number']) ? $this->number($t['number'], $type, $cols['transaction_date'], $v['number'] ?? null) : null,
+                'company_code' => $e->company_code, 'location_code' => $e->physical_location_code,
+                'department_code' => $e->department_code, 'job_level_code' => $e->job_level_code,
+                'status' => 'Open', 'created_at' => HrisTime::now(), 'created_by' => $me->id,
+            ]);
+            $this->saveLine($id, $e->id, $t, $data);
+            $view = $this->view($this->row($request, $id, true));
+            $this->log($me, 'Add', $view, null, $view);
+            // policy "No approval": what is saved is approved and posted at once, by the one who saved it
+            if (isset($t['posting']) && $this->policies->postsOnSave(...$t['posting'])) {
+                $view = $this->transition($request, $id, 'approve', ['version' => (int) $view['version']], $s, $t, $me, true);
+            }
+
+            return [$view, 201];
+        });
+        try {
+            [$view, $status] = $save();
+        } catch (UniqueConstraintViolationException $e) {
+            // the same click arrived twice at the same time: the other one was saved first
+            $view = $this->atomic(fn () => $this->alreadySaved($request, $requestId, $type, $v['employee_no'])) ?? throw $e;
+            $status = 200;
+        }
+
+        return $this->ok($view, $status);
+    }
+
+    public function update(Request $request, string $id)
+    {
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'data' => ['required', 'array', 'max:100']]);
+        [$s, $t, $type] = $this->typeOf((int) $id);
+        $this->allow($request, $type, $s['menus']['edit'], 'Edit');
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($request, $id, $v, $s, $t, $me) {
+            $row = $this->row($request, (int) $id, true);
+            $this->needStatus($row, 'Open');
+            $before = $this->view($row);
+            $old = $this->opened($row, 'data');
+            $data = $this->checked($s, $t, $v['data'], $old, $this->employeeOf($row), $row->id, true);
+            // the number, the employee and the organization stay as they were when the transaction was added
+            $this->saveVersion('transactions', $row->id, $v['version'], $this->columns($row->employee_id, $t, $data, $old), $me);
+            $this->saveLine($row->id, $row->employee_id, $t, $data);
+            $after = $this->view($this->row($request, $row->id, true));
+            $this->log($me, 'Edit', $after, $before, $after);
+
+            return $after;
+        }));
+    }
+
+    public function action(Request $request, string $id, string $action)
+    {
+        [$button, $from, $to, $needsReason] = self::ACTIONS[$action];
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'reason' => [$needsReason ? 'required' : 'nullable', 'string', 'max:1000']]);
+        [$s, $t, $type] = $this->typeOf((int) $id);
+        $this->allow($request, $type, $s['menus']['edit'], $button);
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($request, $id, $action, $v, $s, $t, $me, $type) {
+            $after = $this->transition($request, (int) $id, $action, $v, $s, $t, $me);
+            // a PCN and its Salary Change are approved together (the user, 04-12-2026)
+            if ($type === self::PCN && in_array($action, ['approve', 'unapprove'], true)) {
+                $sk = $this->salaryChangeOf($request, (int) $id, $action, $v, $me);
+                if ($sk !== null) {
+                    $after['salary_change'] = $sk;
+                }
+            }
+
+            return $after;
+        }));
+    }
+
+    /**
+     * The Salary Change of the same employee and the same effective date as the PCN goes with it: approved with the PCN, and
+     * back to Open when the PCN is unapproved. When it cannot, the PCN is not changed either.
+     */
+    private function salaryChangeOf(Request $request, int $id, string $action, array $v, object $me): ?array
+    {
+        $pcn = $this->db()->table('transactions')->where('id', $id)->first(['employee_id', 'transaction_date']);
+        $sk = $pcn?->employee_id ? $this->db()->table('transactions')->where('type', self::SK)->where('employee_id', $pcn->employee_id)
+            ->where('transaction_date', $pcn->transaction_date)->where('status', self::ACTIONS[$action][1])->lockForUpdate()->first(['id', 'version', 'number']) : null;
+        if ($sk === null) {
+            return null;
+        }
+        [$s, $t] = $this->known(self::SK);
+        $name = 'The Salary Change '.($sk->number ?: '#'.$sk->id).' of this PCN';
+        if (! $this->access->canUse($me, $s['menus']['edit'], 'Approve')) {
+            throw new HrisStop(403, 'NO_ACCESS', $name.' is '.($action === 'approve' ? 'approved' : 'unapproved').' with it, and you have no right to approve Salary Changes. Nothing was changed.');
+        }
+        try {
+            return $this->transition($request, (int) $sk->id, $action, ['version' => (int) $sk->version, 'reason' => $v['reason'] ?? null], $s, $t, $me);
+        } catch (HrisStop $e) {
+            throw new HrisStop($e->status, $e->errorCode, $name.' cannot be '.($action === 'approve' ? 'approved' : 'unapproved').': '.$e->getMessage().' Nothing was changed.');
+        } catch (ValidationException $e) {
+            throw new HrisStop(422, 'SALARY_CHANGE', $name.' cannot be approved: '.collect($e->errors())->flatten()->first().' Open the Salary Change and correct it. Nothing was changed.');
+        }
+    }
+
+    /** One step of the status; $onSave: approved and posted right after it is saved (policy "No approval"). */
+    private function transition(Request $request, int $id, string $action, array $v, array $s, array $t, object $me, bool $onSave = false): array
+    {
+        [, $from, $to] = self::ACTIONS[$action];
+        {
+            $row = $this->row($request, $id, true);
+            $this->needStatus($row, $from);
+            $module = isset($t['module']) ? app($t['module']) : null;
+            $alsoPost = $action === 'approve' && ! $this->policies->postsSeparately(...$t['posting']);
+            if (! $module && ($alsoPost || in_array($action, ['post', 'unpost'], true))) {
+                throw new HrisStop(501, 'NOT_READY', $action === 'approve'
+                    ? 'The policy posts this transaction when it is approved, and posting is not ready on this server yet. Nothing was changed.'
+                    : 'Posting is not ready on this server yet. Nothing was changed.');
+            }
+            // a page that is out of date is refused before the rules are checked
+            if ((int) $row->version !== (int) $v['version']) {
+                throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
+            }
+            $saved = $this->opened($row, 'data');
+            $wait = in_array($action, ['approve', 'post'], true) ? $module?->notDue($saved) : null;
+            if ($wait !== null) {
+                throw new HrisStop(409, 'NOT_DUE', $wait);
+            }
+            $now = HrisTime::now();
+            $posting = [];
+            if (in_array($action, ['approve', 'post'], true) && $module?->checksOnApproval()) {
+                $this->inOrder($row, $saved);
+            }
+            if (in_array($action, ['approve', 'post'], true)) {
+                // masters, policies and the employee can have changed after the transaction was saved
+                $employee = $this->employeeOf($row);
+                $data = $this->checked($s, $t, array_intersect_key($saved, $s['fields']), [], $employee, $row->id);
+                if ($alsoPost || $action === 'post') {
+                    $posting = ['posted_at' => $now, 'posted_by' => $me->id, 'snapshot' => $this->sealed($row->employee_id, 'snapshot', $this->snapshot($s, $data, $employee)),
+                        'undo_data' => $this->sealed($row->employee_id, 'undo_data', $module->post($row, $data, $employee, $me))];
+                }
+                // what was posted is what was checked
+                $posting += $this->columns($row->employee_id, $t, $data, $saved);
+                $this->saveLine($row->id, $row->employee_id, $t, $data);
+            } elseif ($action === 'unpost') {
+                $why = $module->blocked($row, $saved);
+                if ($why !== null) {
+                    throw new HrisStop(409, 'BLOCKED', $why);
+                }
+                $module->unpost($row, $saved, $this->opened($row, 'undo_data'), $me);
+            }
+            $this->saveVersion('transactions', $row->id, $v['version'], ['status' => $alsoPost ? 'Posted' : $to] + $posting + match ($action) {
+                'post' => [],
+                'unpost' => ['posted_at' => null, 'posted_by' => null, 'snapshot' => null, 'undo_data' => null],
+                'approve' => ['approved_at' => $now, 'approved_by' => $me->id],
+                'unapprove' => ['approved_at' => null, 'approved_by' => null],
+                'cancel' => ['canceled_at' => $now, 'canceled_by' => $me->id, 'cancel_reason' => $v['reason']],
+            }, $me);
+            $after = $this->view($this->row($request, $row->id, true));
+            $this->log($me, ucfirst($action), $after, ['status' => $from], ['status' => $to], $onSave ? 'Approved on save (policy: no approval)' : ($v['reason'] ?? null));
+            if ($alsoPost) {
+                $this->log($me, 'Post', $after, ['status' => 'Approved'], ['status' => 'Posted'], $onSave ? 'Posted on save (policy: no approval)' : 'Posted by the approval (policy)');
+            }
+
+            return $after;
+        }
+    }
+
+    /** @return array{0:array, 1:array, 2:string} schema, settings, type */
+    private function known(string $type): array
+    {
+        $t = config('hris_transactions')[$type] ?? null;
+        $s = $this->schema->transaction($type);
+        if (! $t || ! $s) {
+            throw new HrisStop(404, 'NOT_FOUND', 'This type of transaction is not found.');
+        }
+
+        $t['__type'] = $type;
+
+        return [$s, $t, $type];
+    }
+
+    /** @return array{0:array, 1:array, 2:string} */
+    private function typeOf(int $id): array
+    {
+        $type = $this->db()->table('transactions')->where('id', $id)->value('type');
+        if ($type === null || ! isset(config('hris_transactions')[$type])) {
+            throw new HrisStop(404, 'NOT_FOUND', 'This transaction is not found.');
+        }
+
+        return $this->known($type);
+    }
+
+    private function row(Request $request, int $id, bool $lock = false): object
+    {
+        if ($lock) {
+            // always the employee first, as when a transaction is added: two users never wait for each other
+            $employee = $this->db()->table('transactions')->where('id', $id)->value('employee_id');
+            $this->db()->table('employees')->where('id', $employee)->lockForUpdate()->first(['id']);
+        }
+        $q = $this->scope->transactions($this->user($request))->where('transactions.id', $id);
+
+        return ($lock ? $q->lockForUpdate() : $q)->first(['transactions.*', 'employees.employee_no', 'employees.full_name'])
+            ?? throw new HrisStop(404, 'NOT_FOUND', 'This transaction is not found.');
+    }
+
+    private function needStatus(object $row, string $status): void
+    {
+        if ($row->is_historical) {
+            throw new HrisStop(409, 'HISTORICAL', 'This is a record from before HRIS. It cannot be changed.');
+        }
+        if ($row->status !== $status) {
+            throw new HrisStop(409, 'STATUS', "This transaction is {$row->status}. This action needs the status $status.");
+        }
+    }
+
+    /** The answer of the first request, when the same request comes again. */
+    private function alreadySaved(Request $request, string $requestId, string $type, string $employeeNo): ?array
+    {
+        $found = $this->db()->table('transactions')->where('request_id', $requestId)->lockForUpdate()->first(['id', 'type', 'created_by']);
+        if (! $found) {
+            return null;
+        }
+        $used = new HrisStop(409, 'REQUEST_USED', 'This request was already used. Reload the page and try again.');
+        if ($found->type !== $type || (int) $found->created_by !== (int) $this->user($request)->id) {
+            throw $used;
+        }
+        $row = $this->row($request, $found->id);
+        if (mb_strtolower((string) $row->employee_no) !== mb_strtolower($employeeNo)) {
+            throw $used;
+        }
+
+        return $this->view($row);
+    }
+
+    /** The employee of a transaction, locked. The data scope was already checked with the transaction. */
+    private function employeeOf(object $row): object
+    {
+        return $this->db()->table('employees')->where('id', $row->employee_id)->lockForUpdate()->first()
+            ?? throw new HrisStop(409, 'NO_EMPLOYEE', 'This transaction has no employee.');
+    }
+
+    /** What the people and codes were called when it was posted. */
+    private function snapshot(array $s, array $data, object $employee): array
+    {
+        $names = [];
+        foreach ($s['fields'] as $k => $f) {
+            if (isset($f['ref']) && ($data[$k] ?? '') !== '') {
+                $names[$k] = $this->db()->table('master_records')->where('collection', $f['ref'])->where('record_key', $data[$k])->value('name');
+            }
+        }
+
+        return ['employee' => array_intersect_key((array) $employee, array_flip(['employee_no', 'full_name', 'company_code', 'department_code', 'job_title_code',
+            'job_level_code', 'employee_type_code', 'physical_location_code', 'payroll_location_code'])), 'names' => $names];
+    }
+
+    /** A JSON column of a transaction, with its salary amounts encrypted. */
+    private function sealed(int $employeeId, string $column, array $v): string
+    {
+        $v = $this->vault->sealJson($v, SalaryVault::purpose('transactions.'.$column, $employeeId), config('hris.salary_fields'));
+
+        return json_encode((object) $v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    }
+
+    private function opened(object $row, string $column): array
+    {
+        return $this->vault->openJson(json_decode($row->{$column} ?? '{}', true), SalaryVault::purpose('transactions.'.$column, (int) $row->employee_id));
+    }
+
+    /** An earlier record of the same type and employee that is not done yet comes first. */
+    private function inOrder(object $row, array $saved): void
+    {
+        $first = $this->db()->table('transactions')->where('type', $row->type)->where('employee_id', $row->employee_id)->where('id', '<>', $row->id)
+            ->whereIn('status', ['Open', 'Approved'])->where('is_historical', false)
+            ->where(fn ($q) => $q->where('effective_date', '<', $row->effective_date)->orWhere(fn ($q) => $q->where('effective_date', $row->effective_date)->where('id', '<', $row->id)))
+            ->orderBy('effective_date')->orderBy('id')->first(['number', 'effective_date', 'status']);
+        if ($first) {
+            throw new HrisStop(409, 'ORDER', 'First process the earlier record of this employee: '.($first->number ?: 'without number').' of '.date('d-m-Y', strtotime($first->effective_date)).' ('.($first->status === 'Open' ? 'In Progress' : $first->status).').');
+        }
+    }
+
+    private function checked(array $s, array $t, array $in, array $old, object $employee, ?int $id, bool $saving = false): array
+    {
+        if ($saving && isset($t['module'])) {
+            $in = app($t['module'])->onSave($in);
+        }
+        $data = $this->rules->check($s['fields'], $in, $old);
+        // an employee who left can still get a transaction of a date on or before the resign date (decision of the user, 02-12-2026)
+        $date = substr((string) ($data[$t['date'] ?? ''] ?? ''), 0, 10);
+        $date = strlen($date) === 7 ? $date.'-01' : $date;
+        // a posted termination not yet in force counts as leaving (the user, 05-12-2026)
+        if (($employee->employment_status !== 'Active' || \App\Services\Hris\EmployeeStatus::leaving($employee)) && empty($t['resigned']) && (empty($t['until_resign']) || $employee->resign_date === null || $date === '' || $date > $employee->resign_date)) {
+            throw ValidationException::withMessages(['employee_no' => [! empty($t['until_resign']) && $employee->resign_date ? "This employee left on {$employee->resign_date}; the date of this record is later." : 'This employee is not active.']]);
+        }
+        /** @var Module|null $module */
+        $module = isset($t['module']) ? app($t['module']) : null;
+        $this->limits($t, $data);
+        if ($module && $saving && $module->checksOnApproval()) {
+            // kept as typed; compared with the employee when it is approved
+            $problems = $module->savedProblems($data);
+            if ($problems) {
+                throw ValidationException::withMessages(array_map(fn ($m) => [$m], $problems));
+            }
+        } elseif ($module) {
+            $data = $module->prepare($data, $employee);
+            $this->limits($t, $data);
+            $problems = $module->problems($data, $employee, $id);
+            if ($problems) {
+                throw ValidationException::withMessages(array_map(fn ($m) => [$m], $problems));
+            }
+        }
+        // the new company, work location, organization or job level must be in the data access of the user (the user, 05-12-2026)
+        if ($module && method_exists($module, 'target') && ($org = $module->target($data, $employee)) !== null) {
+            $me = request()->attributes->get('hris_user');
+            if (! $me || ! $this->scope->allows($me, $org)) {
+                throw ValidationException::withMessages(['after_location' => ['This company, work location, organization or job level is outside your data access.']]);
+            }
+        }
+        // last, so that a wrong field is reported first
+        $this->duplicate($t, $data, $employee, $id);
+
+        return $data;
+    }
+
+    /**
+     * One employee cannot have the same transaction twice (the user, 04-12-2026): the rule "unique" of the type says
+     * which fields must be equal ("same"), which date range must not overlap ("overlap"), or that only one may be open
+     * at all ("one"). Records that were cancelled or deleted do not count. Checked on save, approve and post.
+     */
+    private function duplicate(array $t, array $data, object $employee, ?int $id): void
+    {
+        $u = $t['unique'] ?? null;
+        if (! $u || ! isset($t['__type'])) {
+            return;
+        }
+        $v = fn (array $d, string $k) => substr(trim((string) ($d[$k] ?? '')), 0, 10);
+        $others = $this->db()->table('transactions')->where('type', $t['__type'])->where('employee_id', $employee->id)->whereNotIn('status', ['Canceled', 'Deleted'])
+            ->when($id, fn ($q) => $q->where('id', '<>', $id))->orderBy('id')->lockForUpdate()->get();
+        foreach ($others as $o) {
+            $d = $this->opened($o, 'data');
+            $same = true;
+            foreach ($u['same'] ?? [] as $k) {
+                $same = $same && $v($d, $k) === $v($data, $k);
+            }
+            if (isset($u['overlap'])) {
+                [$a, $b] = $u['overlap'];
+                $same = $same && $v($data, $a) <= ($v($d, $b) ?: '9999-12-31') && $v($d, $a) <= ($v($data, $b) ?: '9999-12-31');
+            }
+            // a morning and an afternoon half day on the same day are two leaves
+            if ($same && isset($u['halves'])) {
+                $h = [$d[$u['halves']] ?? '', $data[$u['halves']] ?? ''];
+                $same = ! (str_contains($h[0], 'Half') && str_contains($h[1], 'Half') && $h[0] !== $h[1]);
+            }
+            // an employee who joined again: a record before the new join date belongs to the earlier employment
+            if ($same && ($u['one'] ?? false) && ! empty($employee->join_date) && $v($d, $u['field']) !== '' && $v($d, $u['field']) < substr((string) $employee->join_date, 0, 10)) {
+                $same = false;
+            }
+            if ($same) {
+                $what = ($u['one'] ?? false) ? 'already has an open or posted record of this kind' : 'already has this record'.(isset($u['overlap']) ? ' in the same dates' : ' with the same '.implode(', ', $u['label'] ?? $u['same']));
+                $field = $u['field'] ?? ($u['same'][0] ?? ($u['overlap'][0] ?? 'employee_no'));
+                throw ValidationException::withMessages([$field => ['This employee '.$what.': '.($o->number ?: '#'.$o->id).' ('.($o->status === 'Open' ? 'In Progress' : $o->status).'). Cancel or change that record first.']]);
+            }
+        }
+    }
+
+    private function limits(array $t, array $data): void
+    {
+        $errors = [];
+        if (isset($t['period']) && ! preg_match('/^(19|20)\d\d-(0[1-9]|1[0-2])$/', $data[$t['period']])) {
+            $errors[$t['period']][] = 'Use a month in the format YYYY-MM.';
+        }
+        foreach ($t['positive'] ?? [] as $k) {
+            if ($data[$k] !== '' && ! preg_match('/[1-9]/', ltrim($data[$k], '-')) || str_starts_with($data[$k], '-')) {
+                $errors[$k][] = 'Use a number above 0.';
+            }
+        }
+        foreach ($t['whole'] ?? [] as $k) {
+            if (str_contains($data[$k], '.')) {
+                $errors[$k][] = 'Use a whole number.';
+            }
+        }
+        foreach ($t['order'] ?? [] as [$a, $b]) {
+            if ($data[$a] !== '' && $data[$b] !== '' && $data[$b] < $data[$a]) {
+                $errors[$b][] = 'This date is before the start date.';
+            }
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    private function columns(int $employeeId, array $t, array $data, array $old = []): array
+    {
+        $get = fn (string $k) => isset($t[$k]) && ($data[$t[$k]] ?? '') !== '' ? $data[$t[$k]] : null;
+        $period = $get('period');
+
+        return [
+            'transaction_date' => $period !== null ? $period.'-01' : $get('date'),
+            'effective_date' => $get('effective'), 'effective_to' => $get('to'), 'period' => $period,
+            'reason_code' => $get('reason'), 'description' => $get('description'),
+            // fields that only the import knows stay as they are
+            'data' => $this->sealed($employeeId, 'data', array_merge($old, $data)),
+        ];
+    }
+
+    private function saveLine(int $id, int $employeeId, array $t, array $data): void
+    {
+        $rows = isset($t['module']) ? app($t['module'])->lines($id, $data, $employeeId) : null;
+        if ($rows !== null) {
+            $this->db()->table('transaction_lines')->where('transaction_id', $id)->delete();
+            foreach ($rows as $i => $r) {
+                $this->db()->table('transaction_lines')->insert($r + ['transaction_id' => $id, 'line_no' => $i + 1]);
+            }
+
+            return;
+        }
+        if (! isset($t['line'])) {
+            return;
+        }
+        $get = fn (string $k) => isset($t['line'][$k]) && ($data[$t['line'][$k]] ?? '') !== '' ? $data[$t['line'][$k]] : null;
+        $this->db()->table('transaction_lines')->updateOrInsert(['transaction_id' => $id, 'line_no' => 1], [
+            'item_code' => $get('item'), 'amount_encrypted' => $this->vault->seal(SalaryVault::purpose('transaction_lines.amount', $employeeId), $get('amount')), 'quantity' => $get('quantity'), 'effective_from' => $get('from'), 'effective_to' => $get('to'),
+        ]);
+    }
+
+    private function view(object $row): array
+    {
+        $fields = $this->schema->transaction($row->type)['fields'];
+        $out = [];
+        foreach (self::LIST as $c) {
+            $c = explode('.', $c)[1];
+            $out[$c] = $row->{$c};
+        }
+        $out['is_historical'] = (bool) $row->is_historical;
+        $out['created_by_name'] = $row->created_by_name ?? null;
+        $out['cancel_reason'] = $row->cancel_reason;
+        $out['data'] = array_intersect_key($this->opened($row, 'data'), $fields);
+        $out['lines'] = $this->db()->table('transaction_lines')->where('transaction_id', $row->id)->orderBy('line_no')
+            ->get()->map(function ($l) use ($row) {
+                $open = fn (string $c) => $this->vault->open(SalaryVault::purpose('transaction_lines.'.$c, (int) $row->employee_id), $l->{$c.'_encrypted'});
+
+                return ['line_no' => $l->line_no, 'item_code' => $l->item_code, 'previous_amount' => $open('previous_amount'), 'amount' => $open('amount'), 'rate' => $open('rate'),
+                    'quantity' => $l->quantity, 'effective_from' => $l->effective_from, 'effective_to' => $l->effective_to, 'description' => $l->description];
+            })->all();
+
+        return $out;
+    }
+
+    private function log(object $me, string $action, array $view, ?array $before, ?array $after, ?string $reason = null): void
+    {
+        $this->audit->add(['action' => $action, 'route' => $view['type'], 'record' => ($view['number'] ?? '#'.$view['id']).' '.$view['employee_no'],
+            'before' => $before, 'after' => $after, 'detail' => $reason], $me);
+    }
+}

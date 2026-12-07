@@ -1,0 +1,272 @@
+<?php
+
+namespace App\Http\Controllers\Hris;
+
+use App\Services\Hris\AccessService;
+use App\Services\Hris\AuditService;
+use App\Services\Hris\EmployeeDetails;
+use App\Services\Hris\EmployeeScope;
+use App\Services\Hris\FieldRules;
+use App\Services\Hris\HrisTime;
+use App\Services\Hris\SchemaService;
+use App\Services\Hris\SensitiveData;
+use App\Services\Hris\SessionService;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Records of an employee with a period: PTKP, KPP, PPh 21 template, BPJS ("kind" is the type) and bank accounts (BANK).
+ * Two active records of the same kind never overlap. The salary template and the location are shown here too, but only
+ * change through a salary decision and a PCN.
+ */
+class EmployeeRecordController extends HrisController
+{
+    private const BANK = 'BANK';
+
+    private const READ_ONLY = ['SALARY_TEMPLATE' => '/current_salary', 'LOCATION' => '/personal_data_center'];
+
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope,
+        private SchemaService $schema, private FieldRules $rules, private EmployeeDetails $details, private SensitiveData $sensitive)
+    {
+        parent::__construct($sessions, $audit, $access);
+    }
+
+    public function index(Request $request, string $id, string $kind)
+    {
+        $this->may($request, $kind);
+        $row = $this->employee($request, (int) $id);
+
+        return $this->ok($this->records($row->id, $kind)->orderBy('effective_from')->orderBy('id')->get()->map(fn ($r) => $this->view($kind, $r))->all());
+    }
+
+    /**
+     * The record in force today of several kinds for all employees the user may see (PPh-21 Employee Define,
+     * the user, 03-12-2026): {kind: {employee_no: record}}.
+     */
+    public function current(Request $request)
+    {
+        $v = $request->validate(['kinds' => ['required', 'string', 'max:200']]);
+        $kinds = array_values(array_unique(array_filter(explode(',', $v['kinds']))));
+        $today = substr(HrisTime::now(), 0, 10);
+        $out = [];
+        foreach ($kinds as $kind) {
+            if ($kind === self::BANK) {
+                throw new HrisStop(422, 'KIND', 'Bank accounts are read per employee.');
+            }
+            $this->may($request, $kind);
+            $out[$kind] = [];
+            $this->db()->table('employee_assignments as a')->join('employees as e', 'e.id', '=', 'a.employee_id')
+                ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
+                ->where('a.type', $kind)->where('a.is_active', true)
+                ->where(fn ($q) => $q->whereNull('a.effective_from')->orWhere('a.effective_from', '<=', $today))
+                ->where(fn ($q) => $q->whereNull('a.effective_to')->orWhere('a.effective_to', '>=', $today))
+                ->orderBy('a.effective_from')->orderBy('a.id')->get(['a.*', 'e.employee_no'])
+                ->each(function ($r) use (&$out, $kind) {
+                    $out[$kind][$r->employee_no] = $this->view($kind, $r);
+                });
+        }
+
+        return $this->ok($out);
+    }
+
+    public function store(Request $request, string $id, string $kind)
+    {
+        $v = $request->validate(['data' => ['required', 'array', 'max:20']]);
+        $this->may($request, $kind, 'Add');
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($request, $id, $kind, $v, $me) {
+            $e = $this->employee($request, (int) $id, true);
+            $cols = $this->columns($e, $kind, $v['data'], null);
+            $new = $this->db()->table($this->table($kind))->insertGetId($cols + ['employee_id' => $e->id, 'is_active' => true, 'created_at' => HrisTime::now(), 'created_by' => $me->id]
+                + ($kind === self::BANK ? [] : ['type' => $kind]));
+            $view = $this->view($kind, $this->records($e->id, $kind)->where('id', $new)->first());
+            $this->log($me, 'Add', $kind, $e->employee_no, null, $view);
+
+            return $view;
+        }), 201);
+    }
+
+    /** With is_active = false the record does not count any more; it stays in the database. */
+    public function update(Request $request, string $id, string $kind, string $record)
+    {
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'is_active' => ['required', 'boolean'], 'data' => ['present', 'array', 'max:20']]);
+        $this->may($request, $kind, 'Edit');
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($request, $id, $kind, $record, $v, $me) {
+            $e = $this->employee($request, (int) $id, true);
+            $old = $this->record($e->id, $kind, (int) $record);
+            if (! $v['is_active'] && $v['data']) {
+                throw new HrisStop(422, 'DATA', 'Do not change the data of a record that you remove.');
+            }
+            $save = $v['is_active'] ? $this->columns($e, $kind, $v['data'], $old) + ['is_active' => true] : ['is_active' => false];
+            $this->saveVersion($this->table($kind), $old->id, $v['version'], $save, $me);
+            $new = $this->record($e->id, $kind, $old->id);
+            $before = $this->view($kind, $old);
+            $after = $this->view($kind, $new);
+            $secret = $this->secret($kind).'_hash';
+            $this->log($me, $v['is_active'] ? 'Edit' : 'Delete', $kind, $e->employee_no, $before, $after,
+                property_exists($old, $secret) && $old->{$secret} !== $new->{$secret} ? 'The number was changed' : null);
+
+            return $after;
+        }));
+    }
+
+    /** Shows an account or member number. It is written in the audit. */
+    public function reveal(Request $request, string $id, string $kind, string $record)
+    {
+        $this->may($request, $kind, 'Edit');
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($request, $id, $kind, $record, $me) {
+            $e = $this->employee($request, (int) $id, true);
+            $r = $this->record($e->id, $kind, (int) $record);
+            $this->log($me, 'Show Number', $kind, $e->employee_no, null, null, '#'.$r->id);
+
+            return ['value' => $this->sensitive->open($this->purpose($kind), $r->{$this->secret($kind).'_encrypted'})];
+        }));
+    }
+
+    private function may(Request $request, string $kind, ?string $button = null): void
+    {
+        $menu = $kind === self::BANK ? config('hris_new_employee.bank_menu') : config("hris_new_employee.assignments.$kind.menu");
+        if ($menu === null && isset(self::READ_ONLY[$kind])) {
+            if ($button !== null) {
+                throw new HrisStop(409, 'READ_ONLY', 'This changes with a salary decision or a PCN.');
+            }
+            $menu = self::READ_ONLY[$kind];
+        }
+        if ($menu === null) {
+            throw new HrisStop(404, 'NOT_FOUND', 'This kind of record is not known.');
+        }
+        $this->allow($request, $menu, $this->schema->menus($menu)[$button === null ? 'open' : 'edit'], $button);
+    }
+
+    private function columns(object $e, string $kind, array $in, ?object $old): array
+    {
+        $fields = $this->fieldsOf($kind) + config('hris_new_employee.period');
+        $secret = $this->secret($kind);
+        $known = [];
+        foreach ($old ? array_keys($fields) : [] as $k) {
+            $known[$k] = match (true) {
+                $k === $secret => $old->{$secret.'_encrypted'},
+                $k === 'is_member' => $old->is_member === null ? '' : ($old->is_member ? 'Yes' : 'No'),
+                default => $old->{$k},
+            };
+        }
+        $data = $this->rules->check($fields, $in, $known);
+        $number = ! array_key_exists($secret, $data) ? $known[$secret] ?? null : ($data[$secret] === '' ? null : $data[$secret]);
+        $errors = [];
+        if ($data['effective_to'] !== '' && $data['effective_to'] < $data['effective_from']) {
+            $errors['effective_to'] = 'The end date is before the start date.';
+        }
+        if ($kind === self::BANK && $data['account_type'] === 'TAB') {
+            foreach (['bank_code' => $data['bank_code'], 'account' => $number, 'account_holder' => $data['account_holder']] as $k => $x) {
+                if ($x === null || $x === '') {
+                    $errors[$k] = 'This field is required.';
+                }
+            }
+        }
+        if ($kind === 'BPJS_HEALTH' && ($data['is_member'] === 'No') !== ($data['reason_code'] !== '')) {
+            $errors['reason_code'] = $data['is_member'] === 'No' ? 'Choose why the employee is not registered.' : 'Only for an employee who is not registered.';
+        }
+        if (($data['is_member'] ?? '') === 'No' && $number !== null) {
+            $errors['member_no'] = 'Leave this empty for an employee who is not registered.';
+        }
+        // the employee is locked, so nobody adds another period now
+        $end = $data['effective_to'] === '' ? '9999-12-31' : $data['effective_to'];
+        // a new record ends the one that runs then on the day before (the user, 05-12-2026: the old one becomes inactive by itself);
+        // a bank account is ended by hand
+        if (! $old && $kind !== self::BANK && ! $errors && $data['effective_from'] !== '') {
+            $run = $this->records($e->id, $kind)->where('is_active', true)->where('effective_from', '<', $data['effective_from'])
+                ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $data['effective_from']))->lockForUpdate()->get();
+            if (count($run) === 1) {
+                $prev = $run[0];
+                $close = (new \DateTimeImmutable($data['effective_from']))->modify('-1 day')->format('Y-m-d');
+                if ($data['effective_to'] === '' && $prev->effective_to !== null) {
+                    $data['effective_to'] = $prev->effective_to;
+                    $end = $prev->effective_to;
+                }
+                $this->db()->table($this->table($kind))->where('id', $prev->id)->update(['effective_to' => $close, 'version' => $prev->version + 1,
+                    'updated_at' => HrisTime::now(), 'updated_by' => $this->user(request())->id]);
+                $this->log($this->user(request()), 'Edit', $kind, $e->employee_no, ['id' => $prev->id, 'effective_to' => $prev->effective_to], ['id' => $prev->id, 'effective_to' => $close],
+                    'Ended by the new record from '.$data['effective_from']);
+            }
+        }
+        $overlap = $this->records($e->id, $kind)->where('is_active', true)->when($old, fn ($q) => $q->where('id', '<>', $old->id))->where('effective_from', '<=', $end)
+            ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $data['effective_from']))->lockForUpdate()->value('effective_from');
+        if ($overlap !== null) {
+            $errors['effective_from'] = "This period overlaps the record from $overlap. Fill the end date of that record first.";
+        }
+        if ($errors) {
+            throw ValidationException::withMessages(array_map(fn ($m) => [$m], $errors));
+        }
+        $cols = array_map(fn ($x) => $x === '' ? null : $x, array_diff_key($data, [$secret => 1]));
+        if (array_key_exists('is_member', $cols)) {
+            $cols['is_member'] = $data['is_member'] === 'Yes';
+        }
+
+        return $cols + (array_key_exists($secret, $data) ? $this->details->sealed($secret, $this->purpose($kind), $data[$secret]) : []);
+    }
+
+    private function view(string $kind, object $r): array
+    {
+        $out = ['id' => $r->id, 'version' => $r->version, 'is_active' => (bool) $r->is_active, 'effective_from' => $r->effective_from, 'effective_to' => $r->effective_to,
+            'source_transaction_id' => $r->source_transaction_id];
+        $secret = $this->secret($kind);
+        foreach (isset(self::READ_ONLY[$kind]) ? ['code'] : array_keys($this->fieldsOf($kind)) as $k) {
+            $out[$k] = match (true) {
+                // whole when the screen reads (decision of the user, 03-12-2026); masked in what a change writes in the audit
+                $k === $secret => request()->isMethod('GET') ? $this->sensitive->open($this->purpose($kind), $r->{$secret.'_encrypted'}) : SensitiveData::mask($r->{$secret.'_last4'}, $r->{$secret.'_encrypted'} !== null),
+                $k === 'is_member' => $r->is_member === null ? null : ($r->is_member ? 'Yes' : 'No'),
+                default => $r->{$k},
+            };
+        }
+
+        return $out;
+    }
+
+    private function fieldsOf(string $kind): array
+    {
+        return $kind === self::BANK ? config('hris_new_employee.bank') : config("hris_new_employee.assignments.$kind.fields");
+    }
+
+    private function table(string $kind): string
+    {
+        return $kind === self::BANK ? 'employee_bank_accounts' : 'employee_assignments';
+    }
+
+    private function secret(string $kind): string
+    {
+        return $kind === self::BANK ? 'account' : 'member_no';
+    }
+
+    private function purpose(string $kind): string
+    {
+        return $kind === self::BANK ? 'employee:bank_account' : 'employee:'.$kind;
+    }
+
+    private function records(int $employee, string $kind)
+    {
+        return $this->db()->table($this->table($kind))->where('employee_id', $employee)->when($kind !== self::BANK, fn ($q) => $q->where('type', $kind));
+    }
+
+    private function record(int $employee, string $kind, int $id): object
+    {
+        return $this->records($employee, $kind)->where('id', $id)->lockForUpdate()->first() ?? throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.');
+    }
+
+    private function employee(Request $request, int $id, bool $lock = false): object
+    {
+        $q = $this->scope->employees($this->user($request))->where('employees.id', $id);
+
+        return ($lock ? $q->lockForUpdate() : $q)->first(['employees.*']) ?? throw new HrisStop(404, 'NOT_FOUND', 'This employee is not found.');
+    }
+
+    private function log(object $me, string $action, string $kind, string $employeeNo, ?array $before, ?array $after, ?string $detail = null): void
+    {
+        $this->audit->add(['action' => $action, 'route' => config('hris_employee.menu'), 'record' => $employeeNo, 'before' => $before, 'after' => $after,
+            'detail' => $kind.($detail === null ? '' : ': '.$detail)], $me);
+    }
+}

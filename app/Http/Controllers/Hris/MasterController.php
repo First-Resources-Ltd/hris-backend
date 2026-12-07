@@ -1,0 +1,406 @@
+<?php
+
+namespace App\Http\Controllers\Hris;
+
+use App\Services\Hris\AccessService;
+use App\Services\Hris\AuditService;
+use App\Services\Hris\FieldRules;
+use App\Services\Hris\HrisTime;
+use App\Services\Hris\RecruitmentSetup;
+use App\Services\Hris\SalaryVault;
+use App\Services\Hris\SchemaService;
+use App\Services\Hris\SensitiveData;
+use App\Services\Hris\SessionService;
+use App\Services\Hris\UsageService;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+
+/** Masters (city, organization, job title, bank …). Records are never removed, only made inactive, and their key does not change. */
+class MasterController extends HrisController
+{
+    private const KEEP = ['id', 'collection', 'record_key', 'name', 'parent_key', 'effective_from', 'effective_to', 'status', 'data', 'version', 'created_at', 'updated_at'];
+
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private SchemaService $schema, private FieldRules $rules, private SensitiveData $sensitive, private SalaryVault $vault, private UsageService $usage)
+    {
+        parent::__construct($sessions, $audit, $access);
+    }
+
+    /** The masters this user can open, with their fields and buttons. */
+    public function collections(Request $request)
+    {
+        $u = $this->user($request);
+        $out = [];
+        foreach ($this->schema->collections() as $name) {
+            $c = $this->schema->collection($name);
+            if ($this->access->canOpen($u, $c['menus']['open'])) {
+                $out[] = ['collection' => $name, 'title' => $c['title'], 'key' => $c['key'], 'fields' => $c['fields'],
+                    'buttons' => array_values(array_filter(['Add', 'Edit'], fn ($b) => $this->access->canUse($u, $c['menus']['edit'], $b)))];
+            }
+        }
+
+        return $this->ok($out);
+    }
+
+    public function index(Request $request)
+    {
+        $v = $request->validate([
+            'collection' => ['required', 'string', 'max:100'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', 'in:Active,Inactive'],
+            'parent_key' => ['nullable', 'string', 'max:191'],
+            'sort' => ['nullable', 'string', 'max:300'],
+            'page' => ['nullable', 'integer', 'between:1,100000'],
+            'limit' => ['nullable', 'integer', 'between:1,200'],
+        ]);
+        $c = $this->known($v['collection']);
+        $this->allow($request, $v['collection'], $c['menus']['open']);
+        $limit = (int) ($v['limit'] ?? 50);
+        $q = $this->visible($this->user($request), $v['collection'], $c)
+            ->when($v['status'] ?? null, fn ($q, $x) => $q->where('status', $x))
+            ->when($v['parent_key'] ?? null, fn ($q, $x) => $q->where('parent_key', $x))
+            ->when($v['search'] ?? null, fn ($q, $x) => $this->search($q, $x));
+        $total = (clone $q)->count();
+        $cols = ['record_key' => 'record_key', 'name' => 'name', 'status' => 'status'];
+        foreach ($c['fields'] as $k => $fd) {
+            if (empty($fd['secret']) && preg_match('/^[A-Za-z0-9_]+$/', (string) $k)) {
+                $cols[$k] = fn ($q, $dir) => $q->orderByRaw("JSON_UNQUOTE(JSON_EXTRACT(data, '$.\"".$k."\"')) ".$dir);
+            }
+        }
+        self::sorted($q, $v['sort'] ?? null, $cols);
+        $rows = $q->orderBy('record_key')->orderBy('id')->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)->get(self::KEEP);
+
+        return $this->ok(['total' => $total, 'rows' => $rows->map(fn ($r) => $this->view($r, $c))]);
+    }
+
+    /**
+     * All lists in one answer, for the start of the screens. A list the user can open has all its fields; a list that is
+     * only used for choices has the code, the name and the parent of its active records. Salary masters are never included.
+     */
+    public function bundle(Request $request)
+    {
+        $u = $this->user($request);
+        $out = [];
+        foreach ($this->schema->collections() as $name) {
+            $c = $this->schema->collection($name);
+            $full = $this->access->canOpen($u, $c['menus']['open']);
+            if (isset(config('hris.salary_masters')[$name]) || (! $full && empty($c['lookup']))) {
+                continue;
+            }
+            $q = $this->visible($u, $name, $c)->orderBy('record_key')->orderBy('id');
+            $out[$name] = ['full' => $full, 'rows' => $full ? $q->get(self::KEEP)->map(fn ($r) => $this->view($r, $c))
+                : $q->where('status', 'Active')->get(['record_key', 'name', 'parent_key'])];
+        }
+
+        return $this->ok((object) $out);
+    }
+
+    /** Codes and names for the choice lists of other screens. Only lists that other fields refer to, without their data. */
+    public function lookup(Request $request)
+    {
+        $v = $request->validate(['collection' => ['required', 'string', 'max:100'], 'search' => ['nullable', 'string', 'max:100'], 'parent_key' => ['nullable', 'string', 'max:191']]);
+        $c = $this->known($v['collection']);
+        if (empty($c['lookup'])) {
+            $this->allow($request, $v['collection'], $c['menus']['open']);
+        }
+        $rows = $this->visible($this->user($request), $v['collection'], $c)->where('status', 'Active')
+            ->when($v['parent_key'] ?? null, fn ($q, $x) => $q->where('parent_key', $x))
+            ->when($v['search'] ?? null, fn ($q, $x) => $this->search($q, $x))
+            ->orderBy('record_key')->limit(100)->get(['record_key', 'name', 'parent_key']);
+
+        return $this->ok($rows);
+    }
+
+    public function store(Request $request)
+    {
+        $v = $request->validate(['collection' => ['required', 'string', 'max:100'], 'status' => ['nullable', 'in:Active,Inactive'], 'data' => ['required', 'array', 'max:200']]);
+        $name = $v['collection'];
+        $c = $this->known($name);
+        $this->allow($request, $name, $c['menus']['edit'], 'Add');
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($v, $name, $c, $me) {
+            $data = app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data']));
+            $this->inScope($me, $c, $data);
+            $key = $this->key($c, $data);
+            $cols = $this->columns($name, $c, $data, $key);
+            $id = $this->db()->table('master_records')->insertGetId($cols + [
+                'collection' => $name, 'record_key' => $key, 'status' => $v['status'] ?? 'Active',
+                'data' => $this->sealed($name, $key, $this->seal($name, $c, $data, [])), 'created_at' => HrisTime::now(), 'created_by' => $me->id,
+            ]);
+            $row = $this->view($this->row($id), $c);
+            $this->audit->add(['action' => 'Add', 'route' => $name, 'record' => $key, 'after' => $row], $me);
+
+            return $row;
+        }), 201);
+    }
+
+    public function update(Request $request, string $id)
+    {
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1'], 'status' => ['required', 'in:Active,Inactive'], 'data' => ['present', 'array', 'max:200']]);
+        $me = $this->user($request);
+        [$name, $c] = $this->openOne($request, (int) $id, 'Edit');
+
+        return $this->ok($this->atomic(function () use ($v, $id, $name, $c, $me) {
+            $row = $this->row((int) $id);
+            $old = $this->opened($row);
+            $this->inScope($me, $c, $old);
+            $data = app(RecruitmentSetup::class)->check($name, $this->rules->check($c['fields'], $v['data'], $old));
+            $this->inScope($me, $c, $data);
+            foreach ($c['key'] as $k) {
+                if ((string) ($data[$k] ?? '') !== (string) ($old[$k] ?? '')) {
+                    throw ValidationException::withMessages([$k => ['The key of a record does not change. Make this record inactive and add a new one.']]);
+                }
+            }
+            $cols = $this->columns($name, $c, $data, $row->record_key, $old);
+            // fields that only the import knows stay as they are
+            $this->saveVersion('master_records', $row->id, $v['version'],
+                $cols + ['status' => $v['status'], 'data' => $this->sealed($name, $row->record_key, array_merge($old, $this->seal($name, $c, $data, $old)))], $me);
+            $new = $this->view($this->row($row->id), $c);
+            $this->audit->add(['action' => 'Edit', 'route' => $name, 'record' => $row->record_key, 'before' => $this->view($row, $c), 'after' => $new], $me);
+
+            return $new;
+        }));
+    }
+
+    /**
+     * Deletes a record that was never used (the user, 05-12-2026). A used record is made Inactive instead. The application account
+     * may not delete rows, so the record is marked Deleted: its code and name are freed and it is never read again.
+     */
+    public function destroy(Request $request, string $id)
+    {
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1']]);
+        $me = $this->user($request);
+        [$name, $c] = $this->openOne($request, (int) $id, 'Delete');
+
+        return $this->ok($this->atomic(function () use ($v, $name, $c, $me, $id) {
+            $row = $this->row((int) $id);
+            if ($row->status === 'Deleted') {
+                throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.');
+            }
+            $old = $this->opened($row);
+            $this->inScope($me, $c, $old);
+            if ((int) $row->version !== (int) $v['version']) {
+                throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
+            }
+            if ($this->db()->table('master_records')->where('collection', $name)->where('parent_key', $row->record_key)->where('status', '!=', 'Deleted')->exists()) {
+                throw new HrisStop(409, 'USED', 'This record has records under it. Make it Inactive instead.');
+            }
+            if ($where = $this->usage->master($name, (string) $row->record_key, (int) $row->id)) {
+                throw new HrisStop(409, 'USED', "This record is already used ($where), so it cannot be deleted. Make it Inactive instead.");
+            }
+            $key = mb_substr($row->record_key, 0, 160).'~deleted'.$row->id;
+            $this->saveVersion('master_records', $row->id, (int) $row->version, ['status' => 'Deleted', 'record_key' => $key,
+                'name' => $row->name === null ? null : mb_substr($row->name, 0, 160).' (deleted)', 'data' => $this->sealed($name, $key, $old)], $me);
+            $this->audit->add(['action' => 'Delete', 'route' => $name, 'record' => $row->record_key, 'before' => $this->view($row, $c), 'after' => ['status' => 'Deleted']], $me);
+
+            return ['id' => $row->id, 'status' => 'Deleted'];
+        }));
+    }
+
+    /** Shows one protected number. It is written in the audit first. */
+    public function reveal(Request $request, string $id)
+    {
+        $v = $request->validate(['field' => ['required', 'string', 'max:100']]);
+        $me = $this->user($request);
+        [$name, $c] = $this->openOne($request, (int) $id, 'Edit');
+        if (empty($c['fields'][$v['field']]['secret'])) {
+            throw new HrisStop(422, 'FIELD', 'This is not a protected field.');
+        }
+
+        return $this->ok($this->atomic(function () use ($id, $v, $name, $c, $me) {
+            $row = $this->row((int) $id);
+            $data = $this->opened($row);
+            $this->inScope($me, $c, $data);
+            $value = $this->sensitive->open($this->purpose($name, $v['field']), $data[$v['field']]['encrypted'] ?? null);
+            $this->audit->add(['action' => 'Show Number', 'route' => $name, 'record' => $row->record_key, 'detail' => $v['field']], $me);
+
+            return ['value' => $value];
+        }));
+    }
+
+    private function known(string $name): array
+    {
+        return $this->schema->collection($name) ?? throw new HrisStop(404, 'NOT_FOUND', 'This list is not found.');
+    }
+
+    /** @return array{0:string, 1:array} */
+    private function openOne(Request $request, int $id, string $button): array
+    {
+        $name = $this->db()->table('master_records')->where('id', $id)->value('collection');
+        if ($name === null) {
+            throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.');
+        }
+        $c = $this->known($name);
+        $this->allow($request, $name, $c['menus']['edit'], $button);
+
+        return [$name, $c];
+    }
+
+    private function row(int $id): object
+    {
+        return $this->db()->table('master_records')->where('id', $id)->lockForUpdate()->first(self::KEEP)
+            ?? throw new HrisStop(404, 'NOT_FOUND', 'This record is not found.');
+    }
+
+    /** @return string[]|null null = no limit */
+    private function companies(object $user, array $c): ?array
+    {
+        if (empty($c['company'])) {
+            return null;
+        }
+        $scope = $this->access->dataScope($user);
+
+        return $scope['all'] ? null : $scope['companies'];
+    }
+
+    private function visible(object $user, string $name, array $c)
+    {
+        // a deleted record is never shown
+        $q = $this->db()->table('master_records')->where('collection', $name)->where('status', '!=', 'Deleted');
+        $companies = $this->companies($user, $c);
+        if ($companies !== null) {
+            // a record without a company is for all companies
+            $q->where(fn ($w) => $w->whereRaw("COALESCE(JSON_VALUE(data, '$.kode_perusahaan'), '') = ''")
+                ->when($companies, fn ($x) => $x->orWhereRaw("JSON_VALUE(data, '$.kode_perusahaan') IN (".implode(',', array_fill(0, count($companies), '?')).')', $companies)));
+        }
+
+        return $q;
+    }
+
+    /** A user with selected companies cannot change a record of another company, or one that is for all companies. */
+    private function inScope(object $user, array $c, array $data): void
+    {
+        $companies = $this->companies($user, $c);
+        if ($companies !== null && ! in_array((string) ($data['kode_perusahaan'] ?? ''), $companies, true)) {
+            throw new HrisStop(403, 'NO_ACCESS', 'You have no access to this company.');
+        }
+    }
+
+    private function search($q, string $text)
+    {
+        $like = '%'.addcslashes($text, '%_\\').'%';
+
+        return $q->where(fn ($w) => $w->where('record_key', 'like', $like)->orWhere('name', 'like', $like)->orWhere('data', 'like', $like));
+    }
+
+    private function key(array $c, array $data): string
+    {
+        $parts = [];
+        $errors = [];
+        foreach ($c['key'] as $k) {
+            $parts[] = $v = (string) ($data[$k] ?? '');
+            if (str_contains($v, '|') || ($v === '' && count($c['key']) === 1)) {
+                $errors[$k][] = $v === '' ? 'This field is required.' : 'Do not use the character |.';
+            }
+        }
+        $key = implode('|', $parts);
+        if (! $errors && (mb_strlen($key) > 191 || trim($key, '|') === '')) {
+            $errors[$c['key'][0]][] = 'The key is empty or too long.';
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return $key;
+    }
+
+    private function columns(string $name, array $c, array $data, string $key, array $old = []): array
+    {
+        $all = $data + $old;
+        $get = fn (?string $k) => $k !== null && is_scalar($all[$k] ?? null) && (string) $all[$k] !== '' ? (string) $all[$k] : null;
+        $from = $get($c['from']);
+        $to = $get($c['to']);
+        if ($from !== null && $to !== null && $to < $from) {
+            throw ValidationException::withMessages([$c['to'] => ['The end date is before the start date.']]);
+        }
+        $parent = $get($c['parent']);
+        if ($parent !== null && ($c['fields'][$c['parent']]['ref'] ?? null) === $name) {
+            $this->noCircle($name, $c['parent'], $key, $parent);
+        }
+
+        return ['name' => $get($c['name']) === null ? null : mb_substr($get($c['name']), 0, 255), 'parent_key' => $parent, 'effective_from' => $from, 'effective_to' => $to];
+    }
+
+    /** An organization cannot be below itself. */
+    private function noCircle(string $name, string $field, string $key, string $parent): void
+    {
+        // one change of the tree at a time, so two changes cannot make a circle together
+        $this->db()->table('master_records')->where('collection', $name)->orderBy('id')->lockForUpdate()->pluck('id');
+        $up = $this->db()->table('master_records')->where('collection', $name)->pluck('parent_key', 'record_key')->mapWithKeys(fn ($p, $k) => [mb_strtolower($k) => $p]);
+        $seen = [];
+        for ($at = $parent; $at !== null && ! isset($seen[mb_strtolower($at)]); $at = $up[mb_strtolower($at)] ?? null) {
+            if (mb_strtolower($at) === mb_strtolower($key)) {
+                throw ValidationException::withMessages([$field => ['A record cannot be below itself.']]);
+            }
+            $seen[mb_strtolower($at)] = true;
+        }
+    }
+
+    private function purpose(string $name, string $field): string
+    {
+        return 'master:'.$name.':'.$field;
+    }
+
+    private function seal(string $name, array $c, array $data, array $old): array
+    {
+        foreach ($c['fields'] as $k => $f) {
+            if (! empty($f['secret']) && array_key_exists($k, $data)) {
+                $data[$k] = $data[$k] === '' ? null : $this->sensitive->seal($this->purpose($name, $k), $data[$k]);
+            } elseif (! empty($f['secret'])) {
+                $data[$k] = $old[$k] ?? null;
+            }
+        }
+
+        return $data;
+    }
+
+    /** Protected numbers are only shown as ••••1234. */
+    private function view(object $row, array $c): array
+    {
+        $r = (array) $row;
+        $r['data'] = $this->opened($row);
+        foreach ($c['fields'] as $k => $f) {
+            if (! empty($f['secret'])) {
+                $x = $r['data'][$k] ?? null;
+                $r['data'][$k] = request()->isMethod('GET') ? (empty($x['encrypted']) ? null : $this->sensitive->open($this->purpose($row->collection, $k), $x['encrypted'])) : SensitiveData::mask($x['last4'] ?? null, ! empty($x['encrypted']));
+            }
+        }
+
+        return $r;
+    }
+
+    private function opened(object $row): array
+    {
+        return $this->vault->openJson(json_decode($row->data, true), SalaryVault::purpose('master_records.data', $row->collection.'|'.$row->record_key));
+    }
+
+    /** The data as JSON; the amounts of a salary master are encrypted. */
+    private function sealed(string $name, string $key, array $v): string
+    {
+        $v = $this->vault->sealJson($v, SalaryVault::purpose('master_records.data', $name.'|'.$key), config('hris.salary_masters')[$name] ?? []);
+
+        return json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * The order of a list page: "column:asc,column:desc", only the columns of the list (server paging, the user, 07-12-2026).
+     *
+     * @param  array<string, string|Closure>  $cols
+     */
+    private static function sorted($q, ?string $sort, array $cols): bool
+    {
+        $done = false;
+        foreach (array_filter(explode(',', (string) $sort)) as $part) {
+            [$k, $d] = array_pad(explode(':', $part, 2), 2, 'asc');
+            $c = $cols[$k] ?? null;
+            if ($c === null) {
+                continue;
+            }
+            $dir = $d === 'desc' ? 'desc' : 'asc';
+            $c instanceof \Closure ? $c($q, $dir) : $q->orderBy($c, $dir);
+            $done = true;
+        }
+
+        return $done;
+    }
+}

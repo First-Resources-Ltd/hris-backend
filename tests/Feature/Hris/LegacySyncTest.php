@@ -1,0 +1,133 @@
+<?php
+
+namespace Tests\Feature\Hris;
+
+use App\Services\Hris\Bridge\LegacySync;
+use App\Services\Hris\HrisTime;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+
+/** HRIS fills the old databases the apps of the other team read (the user, 04-12-2026). People and codes are made up. */
+class LegacySyncTest extends HrisTestCase
+{
+    private const M = 'test_legacy_master';
+
+    private const T = 'test_legacy_trx';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $db = DB::connection('hris');
+        $this->dropLegacy();
+        $db->statement('CREATE DATABASE '.self::M);
+        $db->statement('CREATE DATABASE '.self::T);
+        // a few tables as in the old databases: required columns without a default, a short name, a column with a default
+        $db->statement('CREATE TABLE '.self::M.'.mst_posisi (kode varchar(10) NOT NULL PRIMARY KEY, nama varchar(10) NOT NULL, kode_tingkat_jabatan_awal varchar(10), kode_tingkat_jabatan_akhir varchar(10), aktif tinyint(1) DEFAULT 1, created_at datetime)');
+        $db->statement("CREATE TABLE ".self::M.".mst_tingkat_jabatan (kode varchar(10) NOT NULL PRIMARY KEY, nama varchar(50) NOT NULL, kode_grup_tingkat_jabatan varchar(10) NOT NULL DEFAULT 'X', aktif tinyint(1) DEFAULT 1)");
+        $db->statement("CREATE TABLE ".self::M.".mst_biodata (nik varchar(10) NOT NULL PRIMARY KEY, nama varchar(100) NOT NULL, tanggal_lahir date NOT NULL, tempat_lahir varchar(50) NOT NULL, jenis_kelamin enum('P','L'), kode_agama varchar(10) NOT NULL, tanggal_resign date, email_pribadi varchar(100))");
+        $db->statement('CREATE TABLE '.self::M.'.mst_struktur_organisasi_detail (id bigint PRIMARY KEY, id_trn_posisi bigint NOT NULL, alias varchar(100), kode_group_tingkat_jabatan varchar(10) NOT NULL, start_date date NOT NULL, end_date date, id_so_detail bigint)');
+        $db->statement('CREATE TABLE '.self::T.'.trn_posisi (id bigint PRIMARY KEY, id_trn_department bigint NOT NULL, kode_posisi varchar(10) NOT NULL)');
+        $db->statement('CREATE TABLE '.self::T.'.trn_riwayat_tipe_karyawan (id bigint PRIMARY KEY, nik varchar(10) NOT NULL, kode_tipe_karyawan varchar(10) NOT NULL, tanggal_awal date NOT NULL, tanggal_akhir date, tanggal_akhir_kontrak date)');
+
+        foreach ([['/posisi', 'J1', 'A very long job title', ['level_start' => 'C1', 'level_end' => 'C2']], ['/tingkat_jabatan', 'C1', 'Staff', ['kode_jl_group' => 'STF']],
+            ['/tingkat_jabatan', 'C2', 'Senior', []], ['/trn_posisi', 'D1|L9|J1', 'J1', ['kode_department' => 'D1', 'kode_lokasi' => 'L9', 'kode_posisi' => 'J1', 'id_trn_department' => 7]]] as [$c, $k, $n, $d]) {
+            $db->table('master_records')->insert(['collection' => $c, 'record_key' => $k, 'name' => $n, 'status' => 'Active', 'data' => json_encode((object) $d), 'created_at' => HrisTime::now()]);
+        }
+        foreach (['E1' => [null, 'Female'], 'E2' => ['2026-10-31', 'Male']] as $no => [$resign, $g]) {
+            $db->table('employees')->insert(['employee_no' => $no, 'full_name' => 'Person '.$no, 'employment_status' => 'Active', 'company_code' => 'O01', 'department_code' => 'D1',
+                'job_title_code' => 'J1', 'job_level_code' => 'C1', 'employee_type_code' => 'PMN', 'physical_location_code' => 'OF1', 'payroll_location_code' => 'OF1',
+                'join_date' => '2020-01-15', 'resign_date' => $resign, 'gender' => $g, 'birth_date' => '1990-05-06', 'religion_code' => 'R1',
+                'personal_email' => $no === 'E1' ? 'e1@example.com' : null, 'created_at' => HrisTime::now()]);
+        }
+        config(['hris_legacy.enabled' => true, 'hris_legacy.connection' => 'hris', 'hris_legacy.hr_master' => self::M, 'hris_legacy.hr_transaksi' => self::T]);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->dropLegacy();
+        parent::tearDown();
+    }
+
+    private function dropLegacy(): void
+    {
+        DB::connection('hris')->statement('DROP DATABASE IF EXISTS '.self::M);
+        DB::connection('hris')->statement('DROP DATABASE IF EXISTS '.self::T);
+    }
+
+    public function test_the_old_tables_get_the_hris_data_and_each_run_replaces_it(): void
+    {
+        $count = app(LegacySync::class)->run();
+        $this->assertSame([1, 2, 2, 1, 2], [$count[self::M.'.mst_posisi'], $count[self::M.'.mst_tingkat_jabatan'], $count[self::M.'.mst_biodata'], $count[self::T.'.trn_posisi'], $count[self::T.'.trn_riwayat_tipe_karyawan']]);
+        $this->assertNull($count[self::M.'.mst_agama']);   // not in this old database: left out
+
+        $db = DB::connection('hris');
+        $p = $db->table(self::M.'.mst_posisi')->first();
+        $this->assertSame(['J1', 'A very lon', 'C1', 'C2', 1], [$p->kode, $p->nama, $p->kode_tingkat_jabatan_awal, $p->kode_tingkat_jabatan_akhir, (int) $p->aktif]);
+        $this->assertSame(['STF', 'X'], $db->table(self::M.'.mst_tingkat_jabatan')->orderBy('kode')->pluck('kode_grup_tingkat_jabatan')->all());
+
+        $b = $db->table(self::M.'.mst_biodata')->orderBy('nik')->get()->keyBy('nik');
+        $this->assertSame(['Person E1', 'P', '1990-05-06', '', 'R1', null, 'e1@example.com'], [$b['E1']->nama, $b['E1']->jenis_kelamin, $b['E1']->tanggal_lahir, $b['E1']->tempat_lahir,
+            $b['E1']->kode_agama, $b['E1']->tanggal_resign, $b['E1']->email_pribadi]);
+        $this->assertSame(['L', '2026-10-31', null], [$b['E2']->jenis_kelamin, $b['E2']->tanggal_resign, $b['E2']->email_pribadi]);
+
+        // the org position: the same department and job title, though the location codes differ
+        $posId = $db->table('master_records')->where('collection', '/trn_posisi')->value('id');
+        $this->assertSame([$posId, $posId], $db->table(self::M.'.mst_struktur_organisasi_detail')->pluck('id_trn_posisi')->map(fn ($v) => (int) $v)->all());
+        $this->assertSame(7, (int) $db->table(self::T.'.trn_posisi')->value('id_trn_department'));
+
+        // HRIS changes, the next run shows it, without rows twice
+        $db->table('employees')->where('employee_no', 'E2')->delete();
+        $db->table('employees')->where('employee_no', 'E1')->update(['full_name' => 'Person E1 New']);
+        app(LegacySync::class)->run();
+        $this->assertSame(['E1' => 'Person E1 New'], $db->table(self::M.'.mst_biodata')->pluck('nama', 'nik')->all());
+        $this->assertSame(1, $db->table(self::T.'.trn_riwayat_tipe_karyawan')->count());
+
+        $this->artisan('hris:legacy-sync')->expectsOutputToContain('mst_biodata: 1 rows')->assertSuccessful();
+        config(['hris_legacy.enabled' => false]);
+        $this->artisan('hris:legacy-sync')->expectsOutputToContain('off')->assertSuccessful();
+        $this->expectException(RuntimeException::class);
+        app(LegacySync::class)->run();
+    }
+    public function test_ptk_rule_jl_group_order_and_the_superior_from_the_parent_job_title(): void
+    {
+        $db = DB::connection("hris");
+        $tr = "test_legacy_talent";
+        $db->statement("DROP DATABASE IF EXISTS $tr");
+        $db->statement("CREATE DATABASE $tr");
+        try {
+            $db->statement("CREATE TABLE $tr.mst_talent_request_rule (kode_perusahaan varchar(10) NOT NULL PRIMARY KEY, jumlah_approver tinyint NOT NULL DEFAULT 2, min_level_atas tinyint NOT NULL DEFAULT 2, min_grup_requester char(1) NOT NULL DEFAULT 'E', created_at datetime, updated_at datetime)");
+            $db->statement("CREATE TABLE ".self::M.".mst_struktur_organisasi (id bigint PRIMARY KEY, nama text)");
+            $db->statement("CREATE TABLE ".self::M.".mst_grup_tingkat_jabatan (kode varchar(10) NOT NULL PRIMARY KEY, nama varchar(50) NOT NULL, urutan_ptk char(1))");
+            config(["hris_legacy.talent_recruitment" => $tr]);
+            foreach ([["/jl_group", "MGR", "Manager", ["urutan_ptk" => "C"]], ["/jl_group", "STF", "Staff", ["urutan_ptk" => "B"]],
+                ["/ptk_rule", "O01", null, ["approvers_needed" => 1, "levels_above_requester" => 1, "lowest_requester_group" => "MGR"]],
+                ["/ptk_rule", "P02", null, ["approvers_needed" => 2, "levels_above_requester" => 2, "lowest_requester_group" => "Group E"]],
+                ["/ptk_rule", "P03", null, ["approvers_needed" => 1, "levels_above_requester" => 1, "lowest_requester_group" => "NOPE"]],
+                ["/posisi", "J0", "Head", []]] as [$c, $k, $n, $d]) {
+                $db->table("master_records")->insert(["collection" => $c, "record_key" => $k, "name" => $n, "status" => "Active", "data" => json_encode((object) $d), "created_at" => HrisTime::now()]);
+            }
+            $db->table("master_records")->where("collection", "/posisi")->where("record_key", "J1")->update(["data" => json_encode(["level_start" => "C1", "level_end" => "C2", "kode_parent" => "J0"])]);
+            // two holders of the parent job title: one in another company, one in the same department (the one chosen)
+            foreach (["B9" => "X99", "B1" => "O01"] as $no => $co) {
+                $db->table("employees")->insert(["employee_no" => $no, "full_name" => "Boss ".$no, "employment_status" => "Active", "company_code" => $co, "department_code" => "D1",
+                    "job_title_code" => "J0", "job_level_code" => "C2", "employee_type_code" => "PMN", "physical_location_code" => "OF1", "payroll_location_code" => "OF1",
+                    "join_date" => "2020-01-01", "birth_date" => "1980-01-01", "religion_code" => "R1", "created_at" => HrisTime::now()]);
+            }
+            $count = app(LegacySync::class)->run();
+
+            $this->assertSame(2, $count["$tr.mst_talent_request_rule"]);   // P03: a group that is not a JL Group and not a letter is left out
+            $this->assertSame(["O01" => "1|1|C", "P02" => "2|2|E"], $db->table("$tr.mst_talent_request_rule")->orderBy("kode_perusahaan")->get()
+                ->mapWithKeys(fn ($r) => [$r->kode_perusahaan => $r->jumlah_approver."|".$r->min_level_atas."|".$r->min_grup_requester])->all());
+            $this->assertSame(["MGR" => "C", "STF" => "B"], $db->table(self::M.".mst_grup_tingkat_jabatan")->orderBy("kode")->pluck("urutan_ptk", "kode")->all());
+            $this->assertSame(1, $db->table(self::M.".mst_struktur_organisasi")->count());
+
+            $id = $db->table("employees")->pluck("id", "employee_no");
+            $parent = $db->table(self::M.".mst_struktur_organisasi_detail")->pluck("id_so_detail", "id")->map(fn ($v) => $v === null ? null : (int) $v);
+            $this->assertSame($id["B1"], $parent[$id["E1"]]);   // the same department and company
+            $this->assertSame($id["B1"], $parent[$id["E2"]]);
+            $this->assertNull($parent[$id["B1"]]);              // Head has no parent job title
+        } finally {
+            $db->statement("DROP DATABASE IF EXISTS $tr");
+        }
+    }
+}

@@ -1,0 +1,7564 @@
+{
+ "source": "Field list of HRIS on port 3100 (names, types and choices only; no records).",
+ "policies": {
+  "emp": {
+   "empid": {
+    "method": "Automatic",
+    "fmt": "{YYYY}{MM}",
+    "dig": 4,
+    "reset": "Never"
+   },
+   "pcn": {
+    "fmt": "PCN/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
+   },
+   "vio": {
+    "fmt": "VIO/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
+   },
+   "awd": {
+    "fmt": "AWD/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
+   },
+   "ptkp": {
+    "fmt": "PTKP/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
+   }
+  },
+  "pay": {
+   "sk": {
+    "fmt": "PS/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
+   }
+  },
+  "lv": {
+   "lv": {
+    "fmt": "LV/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
+   },
+   "ml": {
+    "fmt": "CB/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
+   }
+  },
+  "trm": {
+   "trm": {
+    "fmt": "TRM/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
+   }
+  },
+  "loan": {
+   "loan": {
+    "fmt": "LN/{YYYY}/",
+    "dig": 4,
+    "reset": "Yearly"
+   }
+  }
+ },
+ "collections": {
+  "/agama": {
+   "title": "Religion",
+   "menus": {
+    "open": [
+     "/agama"
+    ],
+    "edit": [
+     "/agama"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/bank": {
+   "title": "Bank",
+   "menus": {
+    "open": [
+     "/bank"
+    ],
+    "edit": [
+     "/bank"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_bi": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/department": {
+   "title": "Department",
+   "menus": {
+    "open": [
+     "/department",
+     "/organization_design"
+    ],
+    "edit": [
+     "/department",
+     "/organization_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode_tipe_organisasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tipe_organisasi"
+    },
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_org_level": {
+     "type": "ref",
+     "required": true,
+     "ref": "/org_level"
+    },
+    "parent_code": {
+     "type": "ref",
+     "required": false,
+     "ref": "/department"
+    },
+    "kode_org_group": {
+     "type": "ref",
+     "required": false,
+     "ref": "/org_group"
+    },
+    "kode_org_add_group": {
+     "type": "ref",
+     "required": false,
+     "ref": "/org_add_group"
+    },
+    "initiator": {
+     "type": "emp",
+     "required": false
+    },
+    "keterangan": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": "parent_code",
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/trn_department": {
+   "title": "Department by Location",
+   "menus": {
+    "open": [
+     "/trn_department",
+     "/organization_design"
+    ],
+    "edit": [
+     "/trn_department",
+     "/organization_design"
+    ]
+   },
+   "key": [
+    "kode_department",
+    "kode_lokasi"
+   ],
+   "fields": {
+    "kode_department": {
+     "type": "ref",
+     "required": true,
+     "ref": "/department"
+    },
+    "kode_lokasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    }
+   },
+   "extra": [
+    "id_trn_department"
+   ],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/etnis": {
+   "title": "Ethnicity",
+   "menus": {
+    "open": [
+     "/etnis"
+    ],
+    "edit": [
+     "/etnis"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/group_bisnis": {
+   "title": "Business Group",
+   "menus": {
+    "open": [
+     "/company_structure",
+     "/company_design"
+    ],
+    "edit": [
+     "/group_bisnis",
+     "/company_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/trn_hari_libur": {
+   "title": "Holiday",
+   "menus": {
+    "open": [
+     "/trn_hari_libur"
+    ],
+    "edit": [
+     "/trn_hari_libur"
+    ]
+   },
+   "key": [
+    "tanggal",
+    "deskripsi"
+   ],
+   "fields": {
+    "tanggal": {
+     "type": "date",
+     "required": true
+    },
+    "deskripsi": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "deskripsi",
+   "parent": null,
+   "from": "tanggal",
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/institusi_pendidikan": {
+   "title": "Educational Institution",
+   "menus": {
+    "open": [
+     "/institusi_pendidikan"
+    ],
+    "edit": [
+     "/institusi_pendidikan"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode_kota": {
+     "type": "ref",
+     "required": true,
+     "ref": "/kota"
+    },
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "no_telp": {
+     "type": "text",
+     "required": false
+    },
+    "website": {
+     "type": "text",
+     "required": false
+    },
+    "alamat": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/jurusan_pendidikan": {
+   "title": "Major",
+   "menus": {
+    "open": [
+     "/jurusan_pendidikan"
+    ],
+    "edit": [
+     "/jurusan_pendidikan"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/kota": {
+   "title": "City",
+   "menus": {
+    "open": [
+     "/kota"
+    ],
+    "edit": [
+     "/kota"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode_provinsi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/provinsi"
+    },
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_lokasi_bpjs": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [
+    "kode_negara"
+   ],
+   "name": "nama",
+   "parent": "kode_provinsi",
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/lokasi": {
+   "title": "Location",
+   "menus": {
+    "open": [
+     "/location_setup",
+     "/company_design"
+    ],
+    "edit": [
+     "/lokasi",
+     "/company_design",
+     "/location_master"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_lokasi_grup": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi_group"
+    },
+    "kode_tipe_lokasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tipe_lokasi"
+    },
+    "kode_kota": {
+     "type": "ref",
+     "required": true,
+     "ref": "/kota"
+    },
+    "provinsi": {
+     "type": "text",
+     "required": false
+    },
+    "negara": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": "kode_lokasi_grup",
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/lokasi_group": {
+   "title": "Location Group",
+   "menus": {
+    "open": [
+     "/location_setup",
+     "/company_design"
+    ],
+    "edit": [
+     "/lokasi_group",
+     "/company_design",
+     "/location_master"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "keterangan": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/negara": {
+   "title": "Country",
+   "menus": {
+    "open": [
+     "/negara"
+    ],
+    "edit": [
+     "/negara"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/pelanggaran": {
+   "title": "Violation Master",
+   "menus": {
+    "open": [
+     "/discipline_setup"
+    ],
+    "edit": [
+     "/pelanggaran",
+     "/employee_location_history"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "deskripsi": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/perusahaan": {
+   "title": "Company",
+   "menus": {
+    "open": [
+     "/company_structure",
+     "/company_design"
+    ],
+    "edit": [
+     "/perusahaan",
+     "/company_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode_grup_bisnis": {
+     "type": "ref",
+     "required": true,
+     "ref": "/group_bisnis"
+    },
+    "kode_unit_bisnis": {
+     "type": "ref",
+     "required": false,
+     "ref": "/unit_bisnis"
+    },
+    "logo": {
+     "type": "text",
+     "required": false
+    },
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "npwp": {
+     "type": "text",
+     "required": false
+    },
+    "alamat": {
+     "type": "area",
+     "required": false
+    },
+    "kode_kota": {
+     "type": "ref",
+     "required": false,
+     "ref": "/kota"
+    },
+    "kodepos": {
+     "type": "text",
+     "required": false
+    },
+    "telp": {
+     "type": "text",
+     "required": false
+    },
+    "fax": {
+     "type": "text",
+     "required": false
+    },
+    "email": {
+     "type": "email",
+     "required": false
+    },
+    "direktur": {
+     "type": "emp",
+     "required": false
+    },
+    "kode_bank_perusahaan": {
+     "type": "ref",
+     "required": false,
+     "ref": "/bank"
+    },
+    "no_rek_perusahaan": {
+     "type": "text",
+     "required": false
+    },
+    "nama_rek_perusahaan": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ptk_rule": {
+   "title": "PTK Approval Rule",
+   "menus": {
+    "open": [
+     "/ptk_rule"
+    ],
+    "edit": [
+     "/ptk_rule"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "approvers_needed": {
+     "type": "num",
+     "required": true
+    },
+    "levels_above_requester": {
+     "type": "num",
+     "required": true
+    },
+    "lowest_requester_group": {
+     "type": "ref",
+     "ref": "/jl_group",
+     "required": true
+    },
+    "is_default": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [
+    "perusahaan"
+   ],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/detail_perusahaan": {
+   "title": "Company Location",
+   "menus": {
+    "open": [
+     "/company_structure",
+     "/company_design"
+    ],
+    "edit": [
+     "/detail_perusahaan",
+     "/company_design"
+    ]
+   },
+   "key": [
+    "kode_perusahaan",
+    "kode_lokasi"
+   ],
+   "fields": {
+    "kode_perusahaan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "kode_lokasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/posisi": {
+   "title": "Position",
+   "menus": {
+    "open": [
+     "/posisi",
+     "/organization_design"
+    ],
+    "edit": [
+     "/posisi",
+     "/organization_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_parent": {
+     "type": "ref",
+     "required": false,
+     "ref": "/posisi"
+    },
+    "level_start": {
+     "type": "ref",
+     "required": false,
+     "ref": "/tingkat_jabatan"
+    },
+    "level_end": {
+     "type": "ref",
+     "required": false,
+     "ref": "/tingkat_jabatan"
+    },
+    "kode_tingkat_jabatan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_jabatan"
+    },
+    "alias": {
+     "type": "text",
+     "required": false
+    },
+    "kode_department": {
+     "type": "ref",
+     "required": false,
+     "ref": "/department"
+    },
+    "point": {
+     "type": "num",
+     "required": false
+    },
+    "mpp": {
+     "type": "num",
+     "required": false
+    },
+    "initiator": {
+     "type": "emp",
+     "required": false
+    },
+    "keterangan": {
+     "type": "area",
+     "required": false
+    },
+    "jd_purpose": {
+     "type": "area",
+     "required": false
+    },
+    "jd_resp": {
+     "type": "area",
+     "required": false
+    },
+    "jd_auth": {
+     "type": "area",
+     "required": false
+    },
+    "js_edu": {
+     "type": "sel",
+     "required": false,
+     "options_from": "/jenjang_pendidikan"
+    },
+    "js_major": {
+     "type": "ref",
+     "required": false,
+     "ref": "/jurusan_pendidikan"
+    },
+    "js_exp": {
+     "type": "num",
+     "required": false
+    },
+    "js_skill": {
+     "type": "area",
+     "required": false
+    },
+    "js_cert": {
+     "type": "text",
+     "required": false
+    },
+    "js_age": {
+     "type": "text",
+     "required": false
+    },
+    "js_gender": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Any",
+      "Male",
+      "Female"
+     ]
+    }
+   },
+   "extra": [
+    "js_major_name",
+    "jp_status"
+   ],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/trn_posisi": {
+   "title": "Position by Department",
+   "menus": {
+    "open": [
+     "/trn_posisi",
+     "/organization_design"
+    ],
+    "edit": [
+     "/trn_posisi",
+     "/organization_design"
+    ]
+   },
+   "key": [
+    "kode_department",
+    "kode_lokasi",
+    "kode_posisi"
+   ],
+   "fields": {
+    "kode_department": {
+     "type": "ref",
+     "required": true,
+     "ref": "/department"
+    },
+    "kode_lokasi": {
+     "type": "ref",
+     "required": false,
+     "ref": "/lokasi"
+    },
+    "kode_posisi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    }
+   },
+   "extra": [
+    "id_trn_department"
+   ],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/provinsi": {
+   "title": "Province",
+   "menus": {
+    "open": [
+     "/provinsi"
+    ],
+    "edit": [
+     "/provinsi"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode_negara": {
+     "type": "ref",
+     "required": true,
+     "ref": "/negara"
+    },
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": "kode_negara",
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/status_pernikahan": {
+   "title": "Marital Status",
+   "menus": {
+    "open": [
+     "/status_pernikahan"
+    ],
+    "edit": [
+     "/status_pernikahan"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/tingkat_jabatan": {
+   "title": "Job Level",
+   "menus": {
+    "open": [
+     "/tingkat_jabatan",
+     "/organization_design",
+     "/job_level_design"
+    ],
+    "edit": [
+     "/tingkat_jabatan",
+     "/organization_design",
+     "/job_level_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_jl_group": {
+     "type": "ref",
+     "required": false,
+     "ref": "/jl_group"
+    },
+    "lower_point": {
+     "type": "num",
+     "required": false
+    },
+    "upper_point": {
+     "type": "num",
+     "required": false
+    },
+    "mid_point": {
+     "type": "num",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/tingkat_pelanggaran": {
+   "title": "Sanction Matrix",
+   "menus": {
+    "open": [
+     "/tingkat_pelanggaran",
+     "/employee_location_history"
+    ],
+    "edit": [
+     "/tingkat_pelanggaran",
+     "/employee_location_history"
+    ]
+   },
+   "key": [
+    "business_group_code",
+    "violation_code",
+    "warning_level_code"
+   ],
+   "fields": {
+    "business_group_code": {
+     "type": "ref",
+     "required": true,
+     "ref": "/group_bisnis"
+    },
+    "violation_code": {
+     "type": "ref",
+     "required": true,
+     "ref": "/pelanggaran"
+    },
+    "warning_level_code": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_peringatan"
+    }
+   },
+   "extra": [
+    "business_group",
+    "violation",
+    "warning_level"
+   ],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/tingkat_peringatan": {
+   "title": "Violation Level",
+   "menus": {
+    "open": [
+     "/discipline_setup"
+    ],
+    "edit": [
+     "/tingkat_peringatan",
+     "/employee_location_history"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "level": {
+     "type": "num",
+     "required": true
+    },
+    "period_month": {
+     "type": "num",
+     "required": true
+    },
+    "potongan_tp": {
+     "type": "num",
+     "required": false
+    },
+    "potongan_bulan": {
+     "type": "num",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/tipe_karyawan": {
+   "title": "Employee Type",
+   "menus": {
+    "open": [
+     "/tipe_karyawan"
+    ],
+    "edit": [
+     "/tipe_karyawan"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "bulan": {
+     "type": "num",
+     "required": false
+    },
+    "allow_ptk": {
+     "type": "bool",
+     "required": false
+    },
+    "check_so": {
+     "type": "bool",
+     "required": false
+    },
+    "pkwt": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/tipe_lokasi": {
+   "title": "Location Type",
+   "menus": {
+    "open": [
+     "/location_setup",
+     "/company_design"
+    ],
+    "edit": [
+     "/tipe_lokasi",
+     "/company_design",
+     "/location_master"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/tipe_organisasi": {
+   "title": "Organization Type",
+   "menus": {
+    "open": [
+     "/tipe_organisasi",
+     "/organization_design"
+    ],
+    "edit": [
+     "/tipe_organisasi",
+     "/organization_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/unit_bisnis": {
+   "title": "Business Unit",
+   "menus": {
+    "open": [
+     "/company_structure",
+     "/company_design"
+    ],
+    "edit": [
+     "/unit_bisnis",
+     "/company_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode_grup_bisnis": {
+     "type": "ref",
+     "required": true,
+     "ref": "/group_bisnis"
+    },
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/group_komponen_gaji": {
+   "title": "Salary Item Group",
+   "menus": {
+    "open": [
+     "/group_komponen_gaji"
+    ],
+    "edit": [
+     "/group_komponen_gaji"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "rpt_type": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Upah",
+      "Non Upah",
+      "Not shown"
+     ]
+    },
+    "rpt_order": {
+     "type": "num",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/komponen_gaji": {
+   "title": "Salary Item",
+   "menus": {
+    "open": [
+     "/komponen_gaji"
+    ],
+    "edit": [
+     "/komponen_gaji"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "iod": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Income",
+      "Deduction"
+     ]
+    },
+    "type": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Upah",
+      "Non Upah"
+     ]
+    },
+    "sistem": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Loan",
+      "BPJS Kesehatan",
+      "BPJS Ketenagakerjaan",
+      "PPh 21",
+      "THR",
+      "Leave Travel Allowance",
+      "Medical Claim (ESS)"
+     ]
+    },
+    "metode": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Individual",
+      "Items by Criteria",
+      "Items by Schedule",
+      "Editable"
+     ]
+    },
+    "kode_grup_komponen_gaji": {
+     "type": "ref",
+     "required": true,
+     "ref": "/group_komponen_gaji"
+    },
+    "bpjs_base": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    },
+    "pph21": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Taxable",
+      "Not taxable",
+      "Reduces taxable income"
+     ]
+    },
+    "kode_komponen_pph": {
+     "type": "ref",
+     "required": false,
+     "ref": "/komponen_pph"
+    },
+    "kode_kategori": {
+     "type": "ref",
+     "required": false,
+     "ref": "/kategori_komponen_gaji"
+    },
+    "tampil_slip": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "variabel": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/template_gaji": {
+   "title": "Salary Template Designer",
+   "menus": {
+    "open": [
+     "/template_gaji"
+    ],
+    "edit": [
+     "/template_gaji"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_perusahaan": {
+     "type": "text",
+     "required": false
+    },
+    "tpl_items": {
+     "type": "area",
+     "required": false
+    },
+    "tpl_off": {
+     "type": "area",
+     "required": false
+    },
+    "tpl_status": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [
+    "tpl_items_txt"
+   ],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": true,
+   "lookup": false
+  },
+  "/kriteria_gaji": {
+   "title": "Salary by Criteria",
+   "menus": {
+    "open": [
+     "/kriteria_gaji"
+    ],
+    "edit": [
+     "/kriteria_gaji"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "ref",
+     "required": true,
+     "ref": "/komponen_gaji"
+    },
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "kriteria": {
+     "type": "text",
+     "required": true
+    },
+    "lokasi_dasar": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Work Location",
+      "Payroll Location"
+     ]
+    },
+    "prorate": {
+     "type": "bool",
+     "required": false
+    },
+    "amounts": {
+     "type": "area",
+     "required": false
+    },
+    "komponen_gaji": {
+     "type": "text",
+     "required": false
+    },
+    "end_date": {
+     "type": "date",
+     "required": false
+    },
+    "hist": {
+     "type": "area",
+     "required": false
+    },
+    "jadwal": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    },
+    "dari_sk": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    }
+   },
+   "extra": [
+    "amount_txt"
+   ],
+   "name": null,
+   "parent": null,
+   "from": "start_date",
+   "to": "end_date",
+   "company": false,
+   "lookup": false
+  },
+  "/umr": {
+   "title": "Minimum Wage (UMP)",
+   "menus": {
+    "open": [
+     "/umr"
+    ],
+    "edit": [
+     "/umr"
+    ]
+   },
+   "key": [
+    "kode_kota",
+    "start_date"
+   ],
+   "fields": {
+    "kode_kota": {
+     "type": "ref",
+     "required": true,
+     "ref": "/kota"
+    },
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "upah": {
+     "type": "money",
+     "required": true
+    }
+   },
+   "extra": [
+    "tahun"
+   ],
+   "name": null,
+   "parent": null,
+   "from": "start_date",
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/bpjs_kesehatan": {
+   "title": "BPJS Kesehatan Template",
+   "menus": {
+    "open": [
+     "/bpjs_kesehatan"
+    ],
+    "edit": [
+     "/bpjs_kesehatan"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "tipe_bpjs": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "by Current Salary",
+      "by UMR"
+     ]
+    },
+    "premi_maks": {
+     "type": "money",
+     "required": true
+    },
+    "perusahaan": {
+     "type": "pct",
+     "required": true
+    },
+    "karyawan": {
+     "type": "pct",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": "start_date",
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/npp_bpjs_kes": {
+   "title": "BU BPJS Kesehatan",
+   "menus": {
+    "open": [
+     "/npp_bpjs_kes"
+    ],
+    "edit": [
+     "/npp_bpjs_kes"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode_perusahaan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_provider": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/bpjs_tk": {
+   "title": "BPJS TK Template",
+   "menus": {
+    "open": [
+     "/bpjs_tk"
+    ],
+    "edit": [
+     "/bpjs_tk"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "effective_date": {
+     "type": "date",
+     "required": true
+    },
+    "jkk": {
+     "type": "pct",
+     "required": true
+    },
+    "jk": {
+     "type": "pct",
+     "required": true
+    },
+    "jpk": {
+     "type": "pct",
+     "required": true
+    },
+    "jht_p": {
+     "type": "pct",
+     "required": true
+    },
+    "jht_tk": {
+     "type": "pct",
+     "required": true
+    },
+    "jp_p": {
+     "type": "pct",
+     "required": true
+    },
+    "jp_tk": {
+     "type": "pct",
+     "required": true
+    },
+    "maks_gaji_jp": {
+     "type": "money",
+     "required": false
+    },
+    "maks_umur_jp": {
+     "type": "num",
+     "required": false
+    },
+    "jp_tka": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Not paid",
+      "Paid"
+     ]
+    },
+    "min_gaji": {
+     "type": "money",
+     "required": false
+    },
+    "formula": {
+     "type": "text",
+     "required": false
+    },
+    "level_base": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": "start_date",
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/npp_bpjs_tk": {
+   "title": "BU BPJS TK",
+   "menus": {
+    "open": [
+     "/npp_bpjs_tk"
+    ],
+    "edit": [
+     "/npp_bpjs_tk"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode_perusahaan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_provider": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/ptkp": {
+   "title": "PTKP",
+   "menus": {
+    "open": [
+     "/ptkp"
+    ],
+    "edit": [
+     "/ptkp"
+    ]
+   },
+   "key": [
+    "start_date",
+    "jenis_ptkp"
+   ],
+   "fields": {
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "jenis_ptkp": {
+     "type": "text",
+     "required": true
+    },
+    "ptkp": {
+     "type": "money",
+     "required": true
+    }
+   },
+   "extra": [
+    "end_date"
+   ],
+   "name": null,
+   "parent": null,
+   "from": "start_date",
+   "to": "end_date",
+   "company": false,
+   "lookup": false
+  },
+  "/pph_pajak": {
+   "title": "Tax Bracket",
+   "menus": {
+    "open": [
+     "/pph_pajak"
+    ],
+    "edit": [
+     "/pph_pajak"
+    ]
+   },
+   "key": [
+    "start_date",
+    "pendapatan_mulai"
+   ],
+   "fields": {
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "pendapatan_mulai": {
+     "type": "money",
+     "required": true
+    },
+    "pendapatan_akhir": {
+     "type": "money",
+     "required": true
+    },
+    "persentase": {
+     "type": "pct",
+     "required": true
+    }
+   },
+   "extra": [
+    "end_date",
+    "status"
+   ],
+   "name": null,
+   "parent": null,
+   "from": "start_date",
+   "to": "end_date",
+   "company": false,
+   "lookup": false
+  },
+  "/pph_ter": {
+   "title": "PPh TER",
+   "menus": {
+    "open": [
+     "/pph_ter"
+    ],
+    "edit": [
+     "/pph_ter"
+    ]
+   },
+   "key": [
+    "start_date",
+    "kode_ter",
+    "pendapatan_mulai"
+   ],
+   "fields": {
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "kode_ter": {
+     "type": "text",
+     "required": true
+    },
+    "pendapatan_mulai": {
+     "type": "money",
+     "required": true
+    },
+    "pendapatan_akhir": {
+     "type": "money",
+     "required": true
+    },
+    "persentase": {
+     "type": "pct",
+     "required": true
+    }
+   },
+   "extra": [
+    "end_date"
+   ],
+   "name": null,
+   "parent": null,
+   "from": "start_date",
+   "to": "end_date",
+   "company": false,
+   "lookup": false
+  },
+  "/biaya_jabatan": {
+   "title": "Occupational Expense",
+   "menus": {
+    "open": [
+     "/biaya_jabatan"
+    ],
+    "edit": [
+     "/biaya_jabatan"
+    ]
+   },
+   "key": [
+    "start_date"
+   ],
+   "fields": {
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "persentase": {
+     "type": "pct",
+     "required": true
+    },
+    "maximum_biaya": {
+     "type": "money",
+     "required": true
+    }
+   },
+   "extra": [
+    "end_date"
+   ],
+   "name": null,
+   "parent": null,
+   "from": "start_date",
+   "to": "end_date",
+   "company": false,
+   "lookup": false
+  },
+  "/pph_pesangon": {
+   "title": "PPh Pesangon",
+   "menus": {
+    "open": [
+     "/pph_pesangon"
+    ],
+    "edit": [
+     "/pph_pesangon"
+    ]
+   },
+   "key": [
+    "start_date",
+    "pendapatan_mulai"
+   ],
+   "fields": {
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "pendapatan_mulai": {
+     "type": "money",
+     "required": true
+    },
+    "pendapatan_akhir": {
+     "type": "money",
+     "required": true
+    },
+    "persentase": {
+     "type": "pct",
+     "required": true
+    }
+   },
+   "extra": [
+    "end_date"
+   ],
+   "name": null,
+   "parent": null,
+   "from": "start_date",
+   "to": "end_date",
+   "company": false,
+   "lookup": false
+  },
+  "/komponen_pph": {
+   "title": "PPh Component",
+   "menus": {
+    "open": [
+     "/komponen_pph"
+    ],
+    "edit": [
+     "/komponen_pph"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/pph_template": {
+   "title": "PPh 21 Template",
+   "menus": {
+    "open": [
+     "/pph_template"
+    ],
+    "edit": [
+     "/pph_template"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "metode": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "PPh Gross",
+      "PPh Gross Up",
+      "PPh Borne by Company",
+      "PPh Mix"
+     ]
+    },
+    "gu_comp": {
+     "type": "text",
+     "required": false
+    },
+    "is_default": {
+     "type": "bool",
+     "required": false
+    },
+    "pph_items": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": "start_date",
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/kpp": {
+   "title": "KPP Master",
+   "menus": {
+    "open": [
+     "/kpp"
+    ],
+    "edit": [
+     "/kpp"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "alamat": {
+     "type": "area",
+     "required": false
+    },
+    "telp": {
+     "type": "text",
+     "required": false
+    },
+    "fax": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/npwp_perusahaan": {
+   "title": "Company NPWP",
+   "menus": {
+    "open": [
+     "/npwp_perusahaan"
+    ],
+    "edit": [
+     "/npwp_perusahaan"
+    ]
+   },
+   "key": [
+    "kode_kpp",
+    "id_npwp"
+   ],
+   "fields": {
+    "kode_kpp": {
+     "type": "ref",
+     "required": true,
+     "ref": "/kpp"
+    },
+    "id_npwp": {
+     "type": "text",
+     "required": true
+    },
+    "npwp": {
+     "type": "text",
+     "required": true,
+     "secret": true
+    },
+    "npwp_coretax": {
+     "type": "text",
+     "required": false,
+     "secret": true
+    },
+    "registration_date": {
+     "type": "date",
+     "required": true
+    },
+    "nik_penganggung_jawab": {
+     "type": "text",
+     "required": true
+    },
+    "nama_penganggung_jawab": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/tipe_pinjaman": {
+   "title": "Loan Type",
+   "menus": {
+    "open": [
+     "/tipe_pinjaman"
+    ],
+    "edit": [
+     "/tipe_pinjaman"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_grup_tipe_pinjaman": {
+     "type": "text",
+     "required": true
+    },
+    "subsidi_perusahaan": {
+     "type": "num",
+     "required": true
+    },
+    "porsi_karyawan": {
+     "type": "num",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/pinjaman_komponen_gaji": {
+   "title": "Loan Salary Component",
+   "menus": {
+    "open": [
+     "/pinjaman_komponen_gaji"
+    ],
+    "edit": [
+     "/pinjaman_komponen_gaji"
+    ]
+   },
+   "key": [
+    "kode_tipe_pinjaman",
+    "kode_komponen_gaji"
+   ],
+   "fields": {
+    "kode_tipe_pinjaman": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tipe_pinjaman"
+    },
+    "kode_komponen_gaji": {
+     "type": "ref",
+     "required": true,
+     "ref": "/komponen_gaji"
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/award_type": {
+   "title": "Award Type",
+   "menus": {
+    "open": [
+     "/award_type"
+    ],
+    "edit": [
+     "/award_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "hadiah": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/pcn_type": {
+   "title": "PCN Type",
+   "menus": {
+    "open": [
+     "/pcn_type"
+    ],
+    "edit": [
+     "/pcn_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "deskripsi": {
+     "type": "area",
+     "required": false
+    },
+    "req_changes": {
+     "type": "text",
+     "required": false
+    },
+    "emp_types": {
+     "type": "text",
+     "required": false
+    },
+    "r_level": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Free",
+      "Higher level",
+      "Higher golongan",
+      "Lower level",
+      "Lower golongan",
+      "No change"
+     ]
+    },
+    "r_acting": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    },
+    "r_company": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Free",
+      "Must change",
+      "No change"
+     ]
+    },
+    "r_nochange": {
+     "type": "text",
+     "required": false
+    },
+    "r_from": {
+     "type": "text",
+     "required": false
+    },
+    "r_to": {
+     "type": "ref",
+     "required": false,
+     "ref": "/tipe_karyawan"
+    },
+    "r_contract": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    },
+    "r_system": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    }
+   },
+   "extra": [
+    "rules_txt"
+   ],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/bpjs_kes_reason": {
+   "title": "BPJS Kesehatan Exemption Reason",
+   "menus": {
+    "open": [
+     "/bpjs_kes_reason"
+    ],
+    "edit": [
+     "/bpjs_kes_reason"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/org_level": {
+   "title": "Organization Level",
+   "menus": {
+    "open": [
+     "/org_level",
+     "/organization_design"
+    ],
+    "edit": [
+     "/org_level",
+     "/organization_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/jl_group": {
+   "title": "Job Level Category",
+   "menus": {
+    "open": [
+     "/jl_group",
+     "/organization_design",
+     "/job_level_design"
+    ],
+    "edit": [
+     "/jl_group",
+     "/organization_design",
+     "/job_level_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "urutan_ptk": {
+     "type": "sel",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F",
+      "G",
+      "H",
+      "J"
+     ],
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/id_card_type": {
+   "title": "Identity Card Type",
+   "menus": {
+    "open": [
+     "/id_card_type"
+    ],
+    "edit": [
+     "/id_card_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "digits": {
+     "type": "num",
+     "required": false
+    },
+    "lifetime": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/jenjang_pendidikan": {
+   "title": "Education Level",
+   "menus": {
+    "open": [
+     "/jenjang_pendidikan"
+    ],
+    "edit": [
+     "/jenjang_pendidikan"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/bpc_rate": {
+   "title": "Leave Travel Allowance Rate",
+   "menus": {
+    "open": [
+     "/bpc_rate"
+    ],
+    "edit": [
+     "/bpc_rate"
+    ]
+   },
+   "key": [
+    "kode_lokasi_grup",
+    "poh",
+    "tanggal_efektif"
+   ],
+   "fields": {
+    "kode_lokasi_grup": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi_group"
+    },
+    "poh": {
+     "type": "ref",
+     "required": false,
+     "ref": "/kota"
+    },
+    "nominal": {
+     "type": "money",
+     "required": true
+    },
+    "tanggal_efektif": {
+     "type": "date",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": "tanggal_efektif",
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/other_status_type": {
+   "title": "Other Status Type",
+   "menus": {
+    "open": [
+     "/other_status_type"
+    ],
+    "edit": [
+     "/other_status_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "needs_value": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/other_attribute_type": {
+   "title": "Other Attribute Category",
+   "menus": {
+    "open": [
+     "/other_attribute_type"
+    ],
+    "edit": [
+     "/other_attribute_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "uom": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/family_relation": {
+   "title": "Family Relation",
+   "menus": {
+    "open": [
+     "/family_relation"
+    ],
+    "edit": [
+     "/family_relation"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "report_name": {
+     "type": "text",
+     "required": true
+    },
+    "sys_rel": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Spouse",
+      "Child",
+      "Father",
+      "Mother",
+      "Sibling",
+      "Other"
+     ]
+    },
+    "numbered": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "No",
+      "Yes"
+     ]
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/report_category": {
+   "title": "Report Category",
+   "menus": {
+    "open": [
+     "/report_category"
+    ],
+    "edit": [
+     "/report_category"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "grp": {
+     "type": "ref",
+     "required": false,
+     "ref": "/group_bisnis"
+    },
+    "reg": {
+     "type": "ref",
+     "required": false,
+     "ref": "/lokasi_group"
+    },
+    "jlg": {
+     "type": "ref",
+     "required": false,
+     "ref": "/jl_group"
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/golongan": {
+   "title": "Job Level Group (Golongan)",
+   "menus": {
+    "open": [
+     "/golongan",
+     "/job_level_design"
+    ],
+    "edit": [
+     "/golongan",
+     "/job_level_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_jl_group": {
+     "type": "ref",
+     "required": false,
+     "ref": "/jl_group"
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/org_group": {
+   "title": "Organization Group",
+   "menus": {
+    "open": [
+     "/org_group",
+     "/organization_design"
+    ],
+    "edit": [
+     "/org_group",
+     "/organization_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/org_add_group": {
+   "title": "Organization Additional Group",
+   "menus": {
+    "open": [
+     "/org_add_group",
+     "/organization_design"
+    ],
+    "edit": [
+     "/org_add_group",
+     "/organization_design"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/__terminasi": {
+   "title": "Termination Reason",
+   "menus": {
+    "open": [
+     "/__terminasi"
+    ],
+    "edit": [
+     "/__terminasi"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "rehire_ok": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "nama_eksternal": {
+     "type": "text",
+     "required": false
+    },
+    "kategori": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Voluntary",
+      "Involuntary",
+      "End of Contract",
+      "Retirement",
+      "Death",
+      "Other"
+     ]
+    },
+    "deskripsi": {
+     "type": "area",
+     "required": false
+    },
+    "perlu_clearance": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "perlu_interview": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    }
+   },
+   "extra": [
+    "faktor",
+    "faktor_upmk",
+    "upmk",
+    "uang_pisah",
+    "sev_ok",
+    "dasar_hukum"
+   ],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/vio_level_map": {
+   "title": "Violations of a Level",
+   "menus": {
+    "open": [
+     "/discipline_setup"
+    ],
+    "edit": [
+     "/discipline_setup"
+    ]
+   },
+   "key": [
+    "warning_level_code",
+    "violation_code"
+   ],
+   "fields": {
+    "warning_level_code": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_peringatan"
+    },
+    "violation_code": {
+     "type": "ref",
+     "required": true,
+     "ref": "/pelanggaran"
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": false
+  },
+  "/recruitment_config/interview_competency": {
+   "title": "Interview Competency",
+   "menus": {
+    "open": [
+     "/recruitment_config/interview_competency"
+    ],
+    "edit": [
+     "/recruitment_config/interview_competency"
+    ]
+   },
+   "key": [
+    "competency",
+    "sub_competency"
+   ],
+   "fields": {
+    "competency": {
+     "type": "text",
+     "required": true
+    },
+    "sub_competency": {
+     "type": "text",
+     "required": false
+    },
+    "description": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "competency",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/rejection_reason": {
+   "title": "Rejection Reason",
+   "menus": {
+    "open": [
+     "/recruitment_config/rejection_reason"
+    ],
+    "edit": [
+     "/recruitment_config/rejection_reason"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "category": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "General",
+      "Offering",
+      "Talent Pool",
+      "Reject"
+     ]
+    },
+    "reason": {
+     "type": "text",
+     "required": true
+    },
+    "note_required": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "reason",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/mcu_lab": {
+   "title": "MCU Laboratory",
+   "menus": {
+    "open": [
+     "/recruitment_config/mcu_lab"
+    ],
+    "edit": [
+     "/recruitment_config/mcu_lab"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "laboratory_name": {
+     "type": "text",
+     "required": true
+    },
+    "address": {
+     "type": "area",
+     "required": true
+    },
+    "phone": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "laboratory_name",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/document": {
+   "title": "Document",
+   "menus": {
+    "open": [
+     "/recruitment_config/document"
+    ],
+    "edit": [
+     "/recruitment_config/document"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "document": {
+     "type": "text",
+     "required": true
+    },
+    "applies_to": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "All candidates",
+      "Experienced",
+      "Married",
+      "Requested manually"
+     ]
+    },
+    "instructions": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "document",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/relationship": {
+   "title": "Relationship",
+   "menus": {
+    "open": [
+     "/recruitment_config/relationship"
+    ],
+    "edit": [
+     "/recruitment_config/relationship"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "relationship": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "relationship",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/candidate_source": {
+   "title": "Candidate Source",
+   "menus": {
+    "open": [
+     "/recruitment_config/candidate_source"
+    ],
+    "edit": [
+     "/recruitment_config/candidate_source"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "source_name": {
+     "type": "text",
+     "required": true
+    },
+    "show_on_portal": {
+     "type": "bool",
+     "required": false
+    },
+    "order": {
+     "type": "num",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "source_name",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/company_letter": {
+   "title": "Company Letter",
+   "menus": {
+    "open": [
+     "/recruitment_config/company_letter"
+    ],
+    "edit": [
+     "/recruitment_config/company_letter"
+    ]
+   },
+   "key": [
+    "address",
+    "contact_no",
+    "recruitment_manager"
+   ],
+   "fields": {
+    "address": {
+     "type": "area",
+     "required": false
+    },
+    "contact_no": {
+     "type": "text",
+     "required": false
+    },
+    "recruitment_manager": {
+     "type": "text",
+     "required": false
+    },
+    "letterhead": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Uploaded",
+      "Not uploaded"
+     ]
+    }
+   },
+   "extra": [],
+   "name": "address",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/recruitment_template": {
+   "title": "Recruitment Template",
+   "menus": {
+    "open": [
+     "/recruitment_config/recruitment_template"
+    ],
+    "edit": [
+     "/recruitment_config/recruitment_template"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "template": {
+     "type": "text",
+     "required": true
+    },
+    "default": {
+     "type": "bool",
+     "required": false
+    },
+    "form_template": {
+     "type": "ref",
+     "required": true,
+     "ref": "/recruitment_form_template"
+    },
+    "steps": {
+     "type": "json",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "template",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_form_template": {
+   "title": "Form Template",
+   "menus": {
+    "open": [
+     "/recruitment_form_template"
+    ],
+    "edit": [
+     "/recruitment_form_template"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "template": {
+     "type": "text",
+     "required": true
+    },
+    "description": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "template",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_form": {
+   "title": "Recruitment Form",
+   "menus": {
+    "open": [
+     "/recruitment_form_template"
+    ],
+    "edit": [
+     "/recruitment_form_template"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "form_template": {
+     "type": "ref",
+     "required": true,
+     "ref": "/recruitment_form_template"
+    },
+    "form": {
+     "type": "text",
+     "required": true
+    },
+    "description": {
+     "type": "area",
+     "required": false
+    },
+    "form_type": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Profile Form",
+      "Application Form",
+      "C&B Form",
+      "Administration Form"
+     ]
+    },
+    "filled_in": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Portal 1",
+      "Portal 2"
+     ]
+    },
+    "order": {
+     "type": "num",
+     "required": false
+    },
+    "sections": {
+     "type": "json",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "form",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/process_template": {
+   "title": "Interview Template",
+   "menus": {
+    "open": [
+     "/recruitment_config/process_template"
+    ],
+    "edit": [
+     "/recruitment_config/process_template"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "template": {
+     "type": "text",
+     "required": true
+    },
+    "default": {
+     "type": "bool",
+     "required": false
+    },
+    "lowest_score": {
+     "type": "num",
+     "required": true
+    },
+    "highest_score": {
+     "type": "num",
+     "required": true
+    },
+    "pass_above": {
+     "type": "num",
+     "required": false
+    },
+    "kiv_above": {
+     "type": "num",
+     "required": false
+    },
+    "note_length": {
+     "type": "num",
+     "required": true
+    },
+    "score_guide": {
+     "type": "json",
+     "required": false
+    },
+    "criteria": {
+     "type": "json",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "template",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/mcu_template": {
+   "title": "MCU Template",
+   "menus": {
+    "open": [
+     "/recruitment_config/mcu_template"
+    ],
+    "edit": [
+     "/recruitment_config/mcu_template"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "template": {
+     "type": "text",
+     "required": true
+    },
+    "default": {
+     "type": "bool",
+     "required": false
+    },
+    "items": {
+     "type": "json",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "template",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/recruitment_cost": {
+   "title": "Recruitment Cost",
+   "menus": {
+    "open": [
+     "/recruitment_config/recruitment_cost"
+    ],
+    "edit": [
+     "/recruitment_config/recruitment_cost"
+    ]
+   },
+   "key": [
+    "code"
+   ],
+   "fields": {
+    "code": {
+     "type": "text",
+     "required": true
+    },
+    "cost_item": {
+     "type": "text",
+     "required": true
+    },
+    "type": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Fixed",
+      "Per Candidate"
+     ]
+    },
+    "filled_in_at": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Screening",
+      "Interview",
+      "Technical Test",
+      "Psychotest",
+      "Offering",
+      "MCU",
+      "Onboarding"
+     ]
+    },
+    "required": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "cost_item",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/recruitment_config/recruitment_sla": {
+   "title": "Recruitment SLA",
+   "menus": {
+    "open": [
+     "/recruitment_config/recruitment_sla"
+    ],
+    "edit": [
+     "/recruitment_config/recruitment_sla"
+    ]
+   },
+   "key": [
+    "location"
+   ],
+   "fields": {
+    "location": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    },
+    "lead_time": {
+     "type": "num",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": null,
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_attendance_correction_setting": {
+   "title": "Attendance Correction Setting",
+   "menus": {
+    "open": [
+     "/ess_attendance_correction_setting"
+    ],
+    "edit": [
+     "/ess_attendance_correction_setting"
+    ]
+   },
+   "key": [
+    "max_days_back",
+    "max_corrections"
+   ],
+   "fields": {
+    "max_days_back": {
+     "type": "num",
+     "required": true
+    },
+    "max_corrections": {
+     "type": "num",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "max_days_back",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_activity": {
+   "title": "ESS Activity",
+   "menus": {
+    "open": [
+     "/ess_activity"
+    ],
+    "edit": [
+     "/ess_activity"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kategori": {
+     "type": "text",
+     "required": true
+    },
+    "max_day": {
+     "type": "num",
+     "required": false
+    },
+    "jenis_kelamin": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "All",
+      "Male",
+      "Female"
+     ]
+    },
+    "kode_agama": {
+     "type": "ref",
+     "required": false,
+     "ref": "/agama"
+    },
+    "is_married": {
+     "type": "bool",
+     "required": false
+    },
+    "is_plafon_cuti": {
+     "type": "bool",
+     "required": false
+    },
+    "is_cuti_tidak_dibayar": {
+     "type": "bool",
+     "required": false
+    },
+    "is_claim_dinas": {
+     "type": "bool",
+     "required": false
+    },
+    "is_late": {
+     "type": "bool",
+     "required": false
+    },
+    "is_izin_time": {
+     "type": "bool",
+     "required": false
+    },
+    "is_present": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_expense": {
+   "title": "ESS Expense",
+   "menus": {
+    "open": [
+     "/ess_expense"
+    ],
+    "edit": [
+     "/ess_expense"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_medical_type": {
+     "type": "ref",
+     "required": true,
+     "ref": "/ess_medical_type"
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_hotel": {
+   "title": "ESS Hotel",
+   "menus": {
+    "open": [
+     "/ess_hotel"
+    ],
+    "edit": [
+     "/ess_hotel"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_kota": {
+     "type": "ref",
+     "required": true,
+     "ref": "/kota"
+    },
+    "from_job_level": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_jabatan"
+    },
+    "to_job_level": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_jabatan"
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_kelas_kamar": {
+   "title": "ESS Medical Room Type",
+   "menus": {
+    "open": [
+     "/ess_kelas_kamar"
+    ],
+    "edit": [
+     "/ess_kelas_kamar"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "rank": {
+     "type": "num",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_medical_plafon": {
+   "title": "ESS Medical Limit",
+   "menus": {
+    "open": [
+     "/ess_medical_plafon"
+    ],
+    "edit": [
+     "/ess_medical_plafon"
+    ]
+   },
+   "key": [
+    "kode_medical",
+    "start_date",
+    "level"
+   ],
+   "fields": {
+    "kode_medical": {
+     "type": "ref",
+     "required": true,
+     "ref": "/ess_medical_type"
+    },
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "level": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_jabatan"
+    },
+    "plafon": {
+     "type": "money",
+     "required": true
+    },
+    "plafon_proporsional": {
+     "type": "bool",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "kode_medical",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_medical_type": {
+   "title": "ESS Medical Type",
+   "menus": {
+    "open": [
+     "/ess_medical_type"
+    ],
+    "edit": [
+     "/ess_medical_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "medical_type": {
+     "type": "text",
+     "required": true
+    },
+    "kode_format": {
+     "type": "text",
+     "required": true
+    },
+    "gender": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "All",
+      "Male",
+      "Female"
+     ]
+    },
+    "plafon_lifetime": {
+     "type": "money",
+     "required": true
+    },
+    "is_child": {
+     "type": "bool",
+     "required": true
+    },
+    "is_married": {
+     "type": "bool",
+     "required": false
+    },
+    "is_proporsional": {
+     "type": "bool",
+     "required": false
+    },
+    "is_spouse": {
+     "type": "bool",
+     "required": false
+    },
+    "is_trn_plafon": {
+     "type": "bool",
+     "required": false
+    },
+    "limit_by_lifetime": {
+     "type": "bool",
+     "required": false
+    },
+    "is_waiting": {
+     "type": "bool",
+     "required": false
+    },
+    "is_many": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "kode",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_shift": {
+   "title": "ESS Shift",
+   "menus": {
+    "open": [
+     "/ess_shift"
+    ],
+    "edit": [
+     "/ess_shift"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_lokasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_shift_detail": {
+   "title": "ESS Shift Detail",
+   "menus": {
+    "open": [
+     "/ess_shift_detail"
+    ],
+    "edit": [
+     "/ess_shift_detail"
+    ]
+   },
+   "key": [
+    "kode_shift",
+    "hari",
+    "waktu_masuk"
+   ],
+   "fields": {
+    "kode_shift": {
+     "type": "ref",
+     "required": true,
+     "ref": "/ess_shift"
+    },
+    "hari": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday"
+     ]
+    },
+    "waktu_masuk": {
+     "type": "text",
+     "required": true
+    },
+    "waktu_keluar": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "kode_shift",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_dinas_trip_type": {
+   "title": "ESS Trip Type",
+   "menus": {
+    "open": [
+     "/ess_dinas_trip_type"
+    ],
+    "edit": [
+     "/ess_dinas_trip_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "international": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_dinas_route_type": {
+   "title": "ESS Route Type",
+   "menus": {
+    "open": [
+     "/ess_dinas_route_type"
+    ],
+    "edit": [
+     "/ess_dinas_route_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "round_trip": {
+     "type": "bool",
+     "required": false
+    },
+    "end_date_estimable": {
+     "type": "bool",
+     "required": false
+    },
+    "min_legs": {
+     "type": "num",
+     "required": true
+    },
+    "must_return_to_origin": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_dinas_request_type": {
+   "title": "ESS Request Type",
+   "menus": {
+    "open": [
+     "/ess_dinas_request_type"
+    ],
+    "edit": [
+     "/ess_dinas_request_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "allow_hotel": {
+     "type": "bool",
+     "required": false
+    },
+    "allow_ticket": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_dinas_room_type": {
+   "title": "ESS Hotel Room Type",
+   "menus": {
+    "open": [
+     "/ess_dinas_room_type"
+    ],
+    "edit": [
+     "/ess_dinas_room_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_hotel_stars": {
+   "title": "ESS Hotel Stars",
+   "menus": {
+    "open": [
+     "/ess_hotel_stars"
+    ],
+    "edit": [
+     "/ess_hotel_stars"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "stars": {
+     "type": "num",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_dinas_media": {
+   "title": "ESS Booking Media",
+   "menus": {
+    "open": [
+     "/ess_dinas_media"
+    ],
+    "edit": [
+     "/ess_dinas_media"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_dinas_metode_pembayaran": {
+   "title": "ESS Payment Method",
+   "menus": {
+    "open": [
+     "/ess_dinas_metode_pembayaran"
+    ],
+    "edit": [
+     "/ess_dinas_metode_pembayaran"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_dinas_kelas_maskapai": {
+   "title": "ESS Airline Class",
+   "menus": {
+    "open": [
+     "/ess_dinas_kelas_maskapai"
+    ],
+    "edit": [
+     "/ess_dinas_kelas_maskapai"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_transport_location_type": {
+   "title": "ESS Transport Location Type",
+   "menus": {
+    "open": [
+     "/ess_transport_location_type"
+    ],
+    "edit": [
+     "/ess_transport_location_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_transport_type": {
+   "title": "ESS Transport Type",
+   "menus": {
+    "open": [
+     "/ess_transport_type"
+    ],
+    "edit": [
+     "/ess_transport_type"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "intercity": {
+     "type": "bool",
+     "required": false
+    },
+    "kode_location_type": {
+     "type": "ref",
+     "required": false,
+     "ref": "/ess_transport_location_type"
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_transport_location": {
+   "title": "ESS Transport Location",
+   "menus": {
+    "open": [
+     "/ess_transport_location"
+    ],
+    "edit": [
+     "/ess_transport_location"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "short_code": {
+     "type": "text",
+     "required": false
+    },
+    "kode_location_type": {
+     "type": "ref",
+     "required": true,
+     "ref": "/ess_transport_location_type"
+    },
+    "kode_kota": {
+     "type": "ref",
+     "required": true,
+     "ref": "/kota"
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_transport_operator": {
+   "title": "ESS Transport Operator",
+   "menus": {
+    "open": [
+     "/ess_transport_operator"
+    ],
+    "edit": [
+     "/ess_transport_operator"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_transport_type": {
+     "type": "ref",
+     "required": false,
+     "ref": "/ess_transport_type"
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/ess_medical_template": {
+   "title": "Medical Template",
+   "menus": {
+    "open": [
+     "/ess_medical_template"
+    ],
+    "edit": [
+     "/ess_medical_template"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "name": {
+     "type": "text",
+     "required": true
+    },
+    "effective_date": {
+     "type": "date",
+     "required": true
+    },
+    "validity": {
+     "type": "num",
+     "required": true
+    },
+    "regen_pcn": {
+     "type": "bool",
+     "required": false
+    },
+    "regen_family": {
+     "type": "bool",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "name",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/building": {
+   "title": "Building",
+   "menus": {
+    "open": [
+     "/building"
+    ],
+    "edit": [
+     "/building"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_lokasi": {
+     "type": "ref",
+     "required": false,
+     "ref": "/lokasi"
+    },
+    "alamat": {
+     "type": "area",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/room": {
+   "title": "Room",
+   "menus": {
+    "open": [
+     "/room"
+    ],
+    "edit": [
+     "/room"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "kode_building": {
+     "type": "ref",
+     "required": true,
+     "ref": "/building"
+    },
+    "telp": {
+     "type": "text",
+     "required": false
+    },
+    "luas": {
+     "type": "num",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/org_room": {
+   "title": "Organization Room / Building",
+   "menus": {
+    "open": [
+     "/org_room"
+    ],
+    "edit": [
+     "/org_room"
+    ]
+   },
+   "key": [
+    "kode_department",
+    "kode_room"
+   ],
+   "fields": {
+    "kode_department": {
+     "type": "ref",
+     "required": true,
+     "ref": "/department"
+    },
+    "kode_room": {
+     "type": "ref",
+     "required": true,
+     "ref": "/room"
+    }
+   },
+   "extra": [],
+   "name": "kode_department",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/indirect_command": {
+   "title": "Indirect Command",
+   "menus": {
+    "open": [
+     "/indirect_command"
+    ],
+    "edit": [
+     "/indirect_command"
+    ]
+   },
+   "key": [
+    "kode_posisi",
+    "kode_posisi_atasan"
+   ],
+   "fields": {
+    "kode_posisi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    },
+    "kode_posisi_atasan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    }
+   },
+   "extra": [],
+   "name": "kode_posisi",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/report_signatory": {
+   "title": "Report Signatory",
+   "menus": {
+    "open": [
+     "/report_signatory"
+    ],
+    "edit": [
+     "/report_signatory"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "report": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "All Reports",
+      "Rekap PPh 21",
+      "Rekap Jamsostek",
+      "Rekap Astek",
+      "Rekap BPJS Kesehatan",
+      "Rekap & Detail Upah",
+      "Rekap & Detail Non Upah",
+      "Loan Monthly",
+      "Employee Receivable Memo",
+      "Facecard"
+     ]
+    },
+    "cat": {
+     "type": "ref",
+     "required": false,
+     "ref": "/report_category"
+    },
+    "prep": {
+     "type": "emp",
+     "required": false
+    },
+    "prep_title": {
+     "type": "text",
+     "required": false
+    },
+    "ack": {
+     "type": "emp",
+     "required": false
+    },
+    "ack_title": {
+     "type": "text",
+     "required": false
+    },
+    "appr": {
+     "type": "emp",
+     "required": false
+    },
+    "appr_title": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/pa_rating": {
+   "title": "Appraisal Rating",
+   "menus": {
+    "open": [
+     "/pa_rating"
+    ],
+    "edit": [
+     "/pa_rating"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  },
+  "/kategori_komponen_gaji": {
+   "title": "Salary Item Category",
+   "menus": {
+    "open": [
+     "/kategori_komponen_gaji"
+    ],
+    "edit": [
+     "/kategori_komponen_gaji"
+    ]
+   },
+   "key": [
+    "kode"
+   ],
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    }
+   },
+   "extra": [],
+   "name": "nama",
+   "parent": null,
+   "from": null,
+   "to": null,
+   "company": false,
+   "lookup": true
+  }
+ },
+ "transactions": {
+  "/employee_movement": {
+   "title": "Personnel Change Notice (PCN)",
+   "menus": {
+    "open": [
+     "/employee_movement"
+    ],
+    "edit": [
+     "/employee_movement"
+    ]
+   },
+   "fields": {
+    "tipe_pcn": {
+     "type": "sel",
+     "required": true,
+     "options_from": "/pcn_type",
+     "not": {
+      "r_system": "Yes"
+     }
+    },
+    "tanggal_efektif": {
+     "type": "date",
+     "required": true
+    },
+    "tanggal_awal_lokasi_fisik": {
+     "type": "date",
+     "required": true
+    },
+    "after_company": {
+     "type": "ref",
+     "required": false,
+     "ref": "/perusahaan"
+    },
+    "after_location": {
+     "type": "ref",
+     "required": false,
+     "ref": "/lokasi"
+    },
+    "after_payroll_location": {
+     "type": "ref",
+     "required": false,
+     "ref": "/lokasi"
+    },
+    "after_department": {
+     "type": "ref",
+     "required": false,
+     "ref": "/department"
+    },
+    "after": {
+     "type": "ref",
+     "required": false,
+     "ref": "/posisi"
+    },
+    "after_level": {
+     "type": "ref",
+     "required": false,
+     "ref": "/tingkat_jabatan"
+    },
+    "after_type": {
+     "type": "ref",
+     "required": false,
+     "ref": "/tipe_karyawan"
+    },
+    "kontrak_mulai": {
+     "type": "date",
+     "required": false
+    },
+    "kontrak_bulan": {
+     "type": "num",
+     "required": false
+    },
+    "kontrak_selesai": {
+     "type": "date",
+     "required": false
+    },
+    "acting_bulan": {
+     "type": "num",
+     "required": false
+    },
+    "acting_selesai": {
+     "type": "date",
+     "required": false
+    },
+    "deskripsi": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/employee_termination": {
+   "title": "Regular Termination",
+   "menus": {
+    "open": [
+     "/employee_termination"
+    ],
+    "edit": [
+     "/employee_termination"
+    ]
+   },
+   "fields": {
+    "tanggal_pengajuan": {
+     "type": "date",
+     "required": true
+    },
+    "kode_terminasi": {
+     "type": "ref",
+     "required": true,
+     "ref": "/__terminasi"
+    },
+    "alasan_eksternal": {
+     "type": "ref",
+     "required": false,
+     "ref": "/__terminasi"
+    },
+    "tanggal_efektif": {
+     "type": "date",
+     "required": true
+    },
+    "tanggal_kerja_terakhir": {
+     "type": "date",
+     "required": true
+    },
+    "proporsional_payroll": {
+     "type": "bool",
+     "required": false
+    },
+    "hitung_pesangon": {
+     "type": "bool",
+     "required": false
+    },
+    "bayar_pesangon": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Payroll",
+      "Severance Process"
+     ]
+    },
+    "rehire": {
+     "type": "bool",
+     "required": false
+    },
+    "deskripsi": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/trn_pelanggaran": {
+   "title": "Violation",
+   "menus": {
+    "open": [
+     "/trn_pelanggaran"
+    ],
+    "edit": [
+     "/trn_pelanggaran"
+    ]
+   },
+   "fields": {
+    "kode_peringatan": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tingkat_peringatan"
+    },
+    "kode_pelanggaran": {
+     "type": "ref",
+     "required": true,
+     "ref": "/pelanggaran"
+    },
+    "tanggal_peringatan": {
+     "type": "date",
+     "required": true
+    },
+    "tanggal_mulai": {
+     "type": "date",
+     "required": true
+    },
+    "tanggal_akhir": {
+     "type": "date",
+     "required": false
+    },
+    "catatan": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/award_entry": {
+   "title": "Award",
+   "menus": {
+    "open": [
+     "/award_entry"
+    ],
+    "edit": [
+     "/award_entry"
+    ]
+   },
+   "fields": {
+    "tanggal_award": {
+     "type": "date",
+     "required": true
+    },
+    "kode_award": {
+     "type": "ref",
+     "required": true,
+     "ref": "/award_type"
+    },
+    "hadiah": {
+     "type": "text",
+     "required": false
+    },
+    "tanggal_terima": {
+     "type": "date",
+     "required": false
+    },
+    "catatan": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/ScreenSalaryAdjustment": {
+   "title": "Upload Other Income & Deduction",
+   "menus": {
+    "open": [
+     "/ScreenSalaryAdjustment"
+    ],
+    "edit": [
+     "/ScreenSalaryAdjustment"
+    ]
+   },
+   "fields": {
+    "periode": {
+     "type": "text",
+     "required": true
+    },
+    "kode_komponen_gaji": {
+     "type": "ref",
+     "required": true,
+     "ref": "/komponen_gaji"
+    },
+    "upah": {
+     "type": "money",
+     "required": true
+    },
+    "deskripsi": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/salary_by_schedule": {
+   "title": "Salary by Schedule",
+   "menus": {
+    "open": [
+     "/salary_by_schedule"
+    ],
+    "edit": [
+     "/salary_by_schedule"
+    ]
+   },
+   "fields": {
+    "kode_komponen_gaji": {
+     "type": "ref",
+     "required": true,
+     "ref": "/komponen_gaji"
+    },
+    "tanggal_awal": {
+     "type": "date",
+     "required": true
+    },
+    "tanggal_akhir": {
+     "type": "date",
+     "required": true
+    },
+    "interval_per_periode": {
+     "type": "num",
+     "required": true
+    },
+    "upah_per_periode": {
+     "type": "money",
+     "required": true
+    }
+   }
+  },
+  "/employee_loan": {
+   "title": "Employee Loan",
+   "menus": {
+    "open": [
+     "/employee_loan"
+    ],
+    "edit": [
+     "/employee_loan"
+    ]
+   },
+   "fields": {
+    "loan_type": {
+     "type": "ref",
+     "required": true,
+     "ref": "/tipe_pinjaman"
+    },
+    "handover_date": {
+     "type": "date",
+     "required": false
+    },
+    "effective_date": {
+     "type": "date",
+     "required": true
+    },
+    "total": {
+     "type": "money",
+     "required": true
+    },
+    "tenor": {
+     "type": "num",
+     "required": false
+    },
+    "amount_per_month": {
+     "type": "money",
+     "required": false
+    }
+   }
+  },
+  "/trn_personal_salary": {
+   "title": "Individual Salary Changes (SK)",
+   "menus": {
+    "open": [
+     "/trn_personal_salary"
+    ],
+    "edit": [
+     "/trn_personal_salary"
+    ]
+   },
+   "fields": {
+    "tanggal_efektif": {
+     "type": "date",
+     "required": true
+    },
+    "deskripsi": {
+     "type": "area",
+     "required": false
+    },
+    "upah_baru": {
+     "type": "money",
+     "required": false
+    },
+    "salary_tpl": {
+     "type": "ref",
+     "required": false,
+     "ref": "/template_gaji"
+    },
+    "sk_items": {
+     "type": "items",
+     "required": false
+    }
+   }
+  },
+  "/leave_schedule": {
+   "title": "Schedule Leave & Absence",
+   "menus": {
+    "open": [
+     "/leave_schedule"
+    ],
+    "edit": [
+     "/leave_schedule"
+    ]
+   },
+   "fields": {
+    "jenis": {
+     "required": true,
+     "type": "sel",
+     "options": [
+      "Annual Leave",
+      "Absence (unpaid)",
+      "Paid Permit",
+      "Late Present",
+      "Leaving Early"
+     ]
+    },
+    "hari": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Full Day",
+      "1st Half",
+      "2nd Half"
+     ]
+    },
+    "mulai": {
+     "required": true,
+     "type": "date"
+    },
+    "akhir": {
+     "required": true,
+     "type": "date"
+    },
+    "jumlah": {
+     "required": false,
+     "type": "num"
+    },
+    "ket": {
+     "required": true,
+     "type": "area"
+    }
+   }
+  },
+  "/leave_adjust": {
+   "title": "Adjust Leave Entitlement",
+   "menus": {
+    "open": [
+     "/leave_adjust"
+    ],
+    "edit": [
+     "/leave_adjust"
+    ]
+   },
+   "fields": {
+    "tgl": {
+     "required": true,
+     "type": "date"
+    },
+    "tahun": {
+     "required": true,
+     "type": "text",
+     "pattern": "/^(19|20)[0-9][0-9]$/",
+     "message": "Use a year of 4 digits."
+    },
+    "adj": {
+     "required": true,
+     "type": "num"
+    },
+    "ket": {
+     "required": true,
+     "type": "area"
+    }
+   }
+  },
+  "/ptkp_change": {
+   "title": "PTKP Changes",
+   "menus": {
+    "open": [
+     "/ptkp_change"
+    ],
+    "edit": [
+     "/ptkp_change"
+    ]
+   },
+   "fields": {
+    "tahun": {
+     "type": "text",
+     "required": true,
+     "pattern": "/^(19|20)[0-9][0-9]$/",
+     "message": "Use a year of 4 digits."
+    },
+    "kode_ptkp": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "TK/0",
+      "TK/1",
+      "TK/2",
+      "TK/3",
+      "K/0",
+      "K/1",
+      "K/2",
+      "K/3"
+     ]
+    },
+    "alasan": {
+     "type": "area",
+     "required": true
+    },
+    "tanggal": {
+     "type": "date",
+     "required": true
+    },
+    "ptkp_lama": {
+     "type": "text",
+     "required": false
+    }
+   }
+  }
+ },
+ "menus": {
+  "/personal_data_center": {
+   "open": [
+    "/personal_data_center"
+   ],
+   "edit": [
+    "/personal_data_center"
+   ]
+  },
+  "/current_salary": {
+   "open": [
+    "/current_salary"
+   ],
+   "edit": [
+    "/current_salary"
+   ]
+  }
+ },
+ "modules": {
+  "/dinas_target_access": {
+   "title": "Dinas Special Access",
+   "menus": {
+    "open": [
+     "/dinas_target_access"
+    ],
+    "edit": [
+     "/dinas_target_access"
+    ]
+   },
+   "employee": true,
+   "process": false,
+   "fields": {
+    "requester_nik": {
+     "type": "emp",
+     "required": true
+    },
+    "target_nik": {
+     "type": "emp",
+     "required": true
+    }
+   }
+  },
+  "/dinas_golden_ticket": {
+   "title": "Golden Ticket",
+   "menus": {
+    "open": [
+     "/dinas_golden_ticket"
+    ],
+    "edit": [
+     "/dinas_golden_ticket"
+    ]
+   },
+   "employee": true,
+   "process": false,
+   "fields": {
+    "dinas": {
+     "type": "bool",
+     "required": false
+    },
+    "leave": {
+     "type": "bool",
+     "required": false
+    },
+    "medical": {
+     "type": "bool",
+     "required": false
+    }
+   }
+  },
+  "/ess_medical_template_assignment": {
+   "title": "Medical Template Assignment",
+   "menus": {
+    "open": [
+     "/ess_medical_template_assignment"
+    ],
+    "edit": [
+     "/ess_medical_template_assignment"
+    ]
+   },
+   "employee": true,
+   "process": false,
+   "fields": {
+    "template": {
+     "type": "ref",
+     "required": true,
+     "ref": "/ess_medical_template"
+    }
+   }
+  },
+  "/employee_npp_bpjs_kesehatan": {
+   "title": "BU BPJS Kesehatan",
+   "menus": {
+    "open": [
+     "/employee_npp_bpjs_kesehatan"
+    ],
+    "edit": [
+     "/employee_npp_bpjs_kesehatan"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "bu": {
+     "type": "ref",
+     "required": true,
+     "ref": "/npp_bpjs_kes"
+    },
+    "start_date": {
+     "type": "date",
+     "required": false
+    },
+    "end_date": {
+     "type": "date",
+     "required": false
+    }
+   }
+  },
+  "/employee_npp_bpjs_tk": {
+   "title": "BU BPJS TK",
+   "menus": {
+    "open": [
+     "/employee_npp_bpjs_tk"
+    ],
+    "edit": [
+     "/employee_npp_bpjs_tk"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "mapped_npp": {
+     "type": "ref",
+     "required": true,
+     "ref": "/npp_bpjs_tk"
+    },
+    "start_date": {
+     "type": "date",
+     "required": false
+    },
+    "end_date": {
+     "type": "date",
+     "required": false
+    }
+   }
+  },
+  "/employee_last_spt": {
+   "title": "Last SPT",
+   "menus": {
+    "open": [
+     "/employee_last_spt"
+    ],
+    "edit": [
+     "/employee_last_spt"
+    ]
+   },
+   "employee": true,
+   "process": false,
+   "fields": {
+    "spt_process_date": {
+     "type": "date",
+     "required": false
+    },
+    "spt_13": {
+     "type": "money",
+     "required": true
+    },
+    "spt_18": {
+     "type": "money",
+     "required": true
+    }
+   }
+  },
+  "/pph_income_master": {
+   "title": "PPh Income Master",
+   "menus": {
+    "open": [
+     "/pph_income_master"
+    ],
+    "edit": [
+     "/pph_income_master"
+    ]
+   },
+   "employee": true,
+   "process": true,
+   "fields": {
+    "bulan": {
+     "type": "text",
+     "required": true
+    },
+    "penghasilan_bruto": {
+     "type": "money",
+     "required": true
+    },
+    "pph_21": {
+     "type": "money",
+     "required": true
+    },
+    "reason": {
+     "type": "text",
+     "required": false
+    }
+   }
+  },
+  "/recruitment_employee_request": {
+   "title": "Employee Request (PTK)",
+   "menus": {
+    "open": [
+     "/recruitment_employee_request"
+    ],
+    "edit": [
+     "/recruitment_employee_request"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "position": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    },
+    "kind_of_hire": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Replacement",
+      "New Position"
+     ]
+    },
+    "department": {
+     "type": "ref",
+     "required": true,
+     "ref": "/department"
+    },
+    "location": {
+     "type": "ref",
+     "required": true,
+     "ref": "/lokasi"
+    },
+    "needed": {
+     "type": "date",
+     "required": true
+    },
+    "category": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Staff",
+      "Non Staff"
+     ]
+    },
+    "headcount": {
+     "type": "num",
+     "required": true
+    }
+   }
+  },
+  "/recruitment_job_vacancy": {
+   "title": "Job Vacancy",
+   "menus": {
+    "open": [
+     "/recruitment_job_vacancy"
+    ],
+    "edit": [
+     "/recruitment_job_vacancy"
+    ]
+   },
+   "employee": true,
+   "process": true,
+   "fields": {
+    "recruiter_nik": {
+     "type": "emp",
+     "required": true
+    },
+    "needed_by": {
+     "type": "date",
+     "required": false
+    },
+    "open_period": {
+     "type": "text",
+     "required": false
+    }
+   }
+  },
+  "/recruitment_candidate_database": {
+   "title": "Candidate Database",
+   "menus": {
+    "open": [
+     "/recruitment_candidate_database"
+    ],
+    "edit": [
+     "/recruitment_candidate_database"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "first_name": {
+     "type": "text",
+     "required": true
+    },
+    "last_name": {
+     "type": "text",
+     "required": false
+    },
+    "email": {
+     "type": "email",
+     "required": true
+    },
+    "phone_number": {
+     "type": "text",
+     "required": true
+    },
+    "source_name": {
+     "type": "ref",
+     "required": false,
+     "ref": "/recruitment_config/candidate_source"
+    },
+    "education": {
+     "type": "ref",
+     "required": false,
+     "ref": "/institusi_pendidikan"
+    },
+    "applied_position": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    },
+    "pool": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Applicants",
+      "Shortlisted",
+      "Candidate Pool",
+      "In Process",
+      "Hired",
+      "Blacklist"
+     ]
+    },
+    "stage": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "1. Screening",
+      "2. Interview",
+      "3. Technical Test",
+      "4. Psychotest",
+      "5. Offering",
+      "6. MCU",
+      "7. Onboarding",
+      "Rejected"
+     ]
+    },
+    "id_number": {
+     "type": "text",
+     "required": false
+    }
+   }
+  },
+  "/recruitment_candidate_personal_data_center": {
+   "title": "Candidate Personal Data Center",
+   "menus": {
+    "open": [
+     "/recruitment_candidate_personal_data_center"
+    ],
+    "edit": [
+     "/recruitment_candidate_personal_data_center"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "first_name": {
+     "type": "text",
+     "required": true
+    },
+    "last_name": {
+     "type": "text",
+     "required": false
+    },
+    "birth_date": {
+     "type": "date",
+     "required": false
+    },
+    "place_of_birth": {
+     "type": "text",
+     "required": false
+    },
+    "sex": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Male",
+      "Female"
+     ]
+    },
+    "marital_status": {
+     "type": "ref",
+     "required": false,
+     "ref": "/status_pernikahan"
+    },
+    "religion": {
+     "type": "ref",
+     "required": false,
+     "ref": "/agama"
+    },
+    "nationality": {
+     "type": "ref",
+     "required": false,
+     "ref": "/negara"
+    },
+    "email": {
+     "type": "email",
+     "required": true
+    },
+    "phone_number": {
+     "type": "text",
+     "required": true
+    },
+    "domicile": {
+     "type": "text",
+     "required": false
+    },
+    "current_address": {
+     "type": "area",
+     "required": false
+    },
+    "id_number": {
+     "type": "text",
+     "required": false
+    },
+    "social_media": {
+     "type": "text",
+     "required": false
+    },
+    "height": {
+     "type": "num",
+     "required": false
+    },
+    "weight": {
+     "type": "num",
+     "required": false
+    },
+    "experience": {
+     "type": "text",
+     "required": false
+    }
+   }
+  },
+  "/idp": {
+   "title": "Individual Development Plan",
+   "menus": {
+    "open": [
+     "/idp"
+    ],
+    "edit": [
+     "/idp"
+    ]
+   },
+   "employee": true,
+   "process": true,
+   "fields": {
+    "mentee": {
+     "type": "emp",
+     "required": true
+    },
+    "mentor": {
+     "type": "emp",
+     "required": true
+    },
+    "tipe_idp": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Promotion",
+      "Development",
+      "Performance Improvement"
+     ]
+    },
+    "start": {
+     "type": "date",
+     "required": true
+    },
+    "end": {
+     "type": "date",
+     "required": true
+    },
+    "keterangan": {
+     "type": "area",
+     "required": false
+    },
+    "target": {
+     "type": "area",
+     "required": true
+    },
+    "quantity": {
+     "type": "num",
+     "required": true
+    },
+    "uom": {
+     "type": "text",
+     "required": true
+    },
+    "kompetensi": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Leadership",
+      "Technical",
+      "Communication",
+      "Problem Solving"
+     ]
+    },
+    "development_type": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Training",
+      "Coaching",
+      "Assignment",
+      "Mentoring"
+     ]
+    },
+    "due_date": {
+     "type": "date",
+     "required": true
+    },
+    "periode": {
+     "type": "text",
+     "required": true
+    },
+    "pic_nik": {
+     "type": "emp",
+     "required": true
+    },
+    "keterangan_target": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/talent_development": {
+   "title": "Talent Development",
+   "menus": {
+    "open": [
+     "/talent_development"
+    ],
+    "edit": [
+     "/talent_development"
+    ]
+   },
+   "employee": true,
+   "process": true,
+   "fields": {
+    "talent_pool": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "High Potential",
+      "Successor",
+      "Key Talent"
+     ]
+    },
+    "potential": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Low",
+      "Medium",
+      "High"
+     ]
+    },
+    "performance": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Low",
+      "Medium",
+      "High"
+     ]
+    },
+    "program": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Leadership Program",
+      "Management Trainee",
+      "Technical Academy"
+     ]
+    },
+    "status": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Active",
+      "Completed"
+     ]
+    }
+   }
+  },
+  "/ess_medical_request": {
+   "title": "Medical Request",
+   "menus": {
+    "open": [
+     "/ess_medical_request"
+    ],
+    "edit": [
+     "/ess_medical_request"
+    ]
+   },
+   "employee": true,
+   "process": true,
+   "fields": {
+    "kode_medical_type": {
+     "type": "ref",
+     "required": true,
+     "ref": "/ess_medical_type"
+    },
+    "nama_pasien": {
+     "type": "text",
+     "required": true
+    },
+    "hubungan": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Employee",
+      "Husband",
+      "Wife",
+      "Child"
+     ]
+    },
+    "tgl_dokumen": {
+     "type": "date",
+     "required": true
+    },
+    "diagnosa": {
+     "type": "text",
+     "required": true
+    },
+    "hari": {
+     "type": "num",
+     "required": false
+    },
+    "biaya_kamar": {
+     "type": "money",
+     "required": false
+    },
+    "klaim_total": {
+     "type": "money",
+     "required": true
+    }
+   }
+  },
+  "/ess_medical_claim": {
+   "title": "Medical Process",
+   "menus": {
+    "open": [
+     "/ess_medical_claim"
+    ],
+    "edit": [
+     "/ess_medical_claim"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "klaim_penyesuaian": {
+     "type": "money",
+     "required": false
+    }
+   }
+  },
+  "/ess_dinas_reservation": {
+   "title": "Business Trip Request",
+   "menus": {
+    "open": [
+     "/ess_dinas_reservation",
+     "/ess_transport_accommodation"
+    ],
+    "edit": [
+     "/ess_dinas_reservation",
+     "/ess_transport_accommodation"
+    ]
+   },
+   "employee": true,
+   "process": true,
+   "fields": {
+    "request_type": {
+     "type": "ref",
+     "required": true,
+     "ref": "/ess_dinas_request_type"
+    },
+    "trip_type": {
+     "type": "ref",
+     "required": true,
+     "ref": "/ess_dinas_trip_type"
+    },
+    "route_type": {
+     "type": "ref",
+     "required": true,
+     "ref": "/ess_dinas_route_type"
+    },
+    "origin": {
+     "type": "ref",
+     "required": true,
+     "ref": "/kota"
+    },
+    "destination": {
+     "type": "ref",
+     "required": true,
+     "ref": "/kota"
+    },
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "end_date": {
+     "type": "date",
+     "required": true
+    },
+    "deskripsi": {
+     "type": "area",
+     "required": true
+    },
+    "transport": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Not booked",
+      "Booked",
+      "Issued"
+     ]
+    },
+    "hotel": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Not booked",
+      "Booked",
+      "Issued"
+     ]
+    }
+   },
+   "after_approval": [
+    "transport",
+    "hotel"
+   ]
+  },
+  "/performance_appraisal": {
+   "title": "Performance Appraisal Result",
+   "menus": {
+    "open": [
+     "/performance_appraisal"
+    ],
+    "edit": [
+     "/performance_appraisal"
+    ]
+   },
+   "employee": true,
+   "process": false,
+   "fields": {
+    "year": {
+     "type": "num",
+     "required": true
+    },
+    "rating": {
+     "type": "ref",
+     "required": true,
+     "ref": "/pa_rating"
+    },
+    "remarks": {
+     "type": "text",
+     "required": false
+    }
+   }
+  },
+  "/pdr_result": {
+   "title": "People Development Review (PDR)",
+   "menus": {
+    "open": [
+     "/pdr_result"
+    ],
+    "edit": [
+     "/pdr_result"
+    ]
+   },
+   "employee": true,
+   "process": false,
+   "fields": {
+    "year": {
+     "type": "num",
+     "required": true
+    },
+    "result": {
+     "type": "text",
+     "required": true
+    }
+   }
+  },
+  "/cnb_exception": {
+   "title": "C&B Diary (Exception)",
+   "menus": {
+    "open": [
+     "/cnb_exception"
+    ],
+    "edit": [
+     "/cnb_exception"
+    ]
+   },
+   "employee": true,
+   "process": false,
+   "fields": {
+    "code": {
+     "required": true,
+     "type": "ref",
+     "ref": "/komponen_gaji"
+    },
+    "type": {
+     "required": true,
+     "type": "sel",
+     "options": [
+      "Not paid",
+      "Fixed amount"
+     ]
+    },
+    "amount": {
+     "required": false,
+     "type": "money"
+    },
+    "from": {
+     "required": true,
+     "type": "date"
+    },
+    "to": {
+     "required": false,
+     "type": "date"
+    },
+    "reason": {
+     "required": false,
+     "type": "area"
+    }
+   },
+   "approval": "pay.post_cnb"
+  },
+  "/tp_ik_rate": {
+   "title": "Performance Allowance Rate (Exceptions)",
+   "menus": {
+    "open": [
+     "/tp_ik_rate"
+    ],
+    "edit": [
+     "/tp_ik_rate"
+    ]
+   },
+   "employee": true,
+   "process": false,
+   "fields": {
+    "period": {
+     "required": true,
+     "type": "text",
+     "pattern": "/^(19|20)[0-9][0-9]-(0[1-9]|1[0-2])$/",
+     "message": "Use a month in the format YYYY-MM."
+    },
+    "tp_rate": {
+     "required": true,
+     "type": "num"
+    },
+    "ik_rate": {
+     "required": true,
+     "type": "num"
+    }
+   },
+   "approval": "pay.post_tpx"
+  },
+  "/thr_setup": {
+   "title": "THR Setup",
+   "menus": {
+    "open": [
+     "/thr_setup"
+    ],
+    "edit": [
+     "/thr_setup"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "kode": {
+     "required": true,
+     "type": "text",
+     "max": 50
+    },
+    "nama": {
+     "required": true,
+     "type": "text"
+    },
+    "jenis": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "THR",
+      "Bonus"
+     ]
+    },
+    "komponen": {
+     "required": false,
+     "type": "area"
+    },
+    "agama": {
+     "required": false,
+     "type": "refs",
+     "ref": "/agama"
+    },
+    "ref_date": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Join Date",
+      "Start Date"
+     ]
+    },
+    "min_days": {
+     "required": false,
+     "type": "num"
+    },
+    "min_mos": {
+     "required": false,
+     "type": "num"
+    },
+    "prorata": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Months worked / 12",
+      "Days worked / 365",
+      "No proration"
+     ]
+    },
+    "los": {
+     "required": false,
+     "type": "text"
+    },
+    "basis": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Basic salary",
+      "Basic salary + fixed allowances"
+     ]
+    },
+    "kali": {
+     "required": false,
+     "type": "num"
+    },
+    "kode_komponen_gaji": {
+     "required": false,
+     "type": "ref",
+     "ref": "/komponen_gaji"
+    },
+    "add_code": {
+     "required": false,
+     "type": "ref",
+     "ref": "/komponen_gaji"
+    },
+    "add_basis": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Tunjangan Prestasi",
+      "Basic salary",
+      "Basic salary + fixed allowances"
+     ]
+    },
+    "add_kali": {
+     "required": false,
+     "type": "num"
+    },
+    "resign_rule": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Not paid",
+      "Paid if within 30 days before the holiday"
+     ]
+    },
+    "term_days": {
+     "required": false,
+     "type": "num"
+    },
+    "excl_type": {
+     "required": false,
+     "type": "text"
+    },
+    "tka_rule": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "Not paid",
+      "Paid"
+     ]
+    },
+    "ket": {
+     "required": false,
+     "type": "area"
+    },
+    "member": {
+     "required": false,
+     "type": "sel",
+     "options": [
+      "All Employee",
+      "Employee",
+      "Religion"
+     ]
+    },
+    "karyawan": {
+     "required": false,
+     "type": "area"
+    },
+    "tipe": {
+     "required": false,
+     "type": "refs",
+     "ref": "/tipe_karyawan"
+    },
+    "items": {
+     "required": false,
+     "type": "json"
+    }
+   },
+   "approval": "pay.post_thr"
+  },
+  "/report_category": {
+   "title": "Report Category",
+   "menus": {
+    "open": [
+     "/report_category"
+    ],
+    "edit": [
+     "/report_category"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "grp": {
+     "type": "ref",
+     "required": false,
+     "ref": "/group_bisnis"
+    },
+    "reg": {
+     "type": "ref",
+     "required": false,
+     "ref": "/lokasi_group"
+    },
+    "jlg": {
+     "type": "ref",
+     "required": false,
+     "ref": "/jl_group"
+    }
+   }
+  },
+  "/report_signatory": {
+   "title": "Report Signatory",
+   "menus": {
+    "open": [
+     "/report_signatory"
+    ],
+    "edit": [
+     "/report_signatory"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "report": {
+     "type": "text",
+     "required": false
+    },
+    "cat": {
+     "type": "text",
+     "required": false
+    },
+    "prep": {
+     "type": "emp",
+     "required": false
+    },
+    "prep_title": {
+     "type": "text",
+     "required": false
+    },
+    "ack": {
+     "type": "emp",
+     "required": false
+    },
+    "ack_title": {
+     "type": "text",
+     "required": false
+    },
+    "appr": {
+     "type": "emp",
+     "required": false
+    },
+    "appr_title": {
+     "type": "text",
+     "required": false
+    }
+   }
+  },
+  "/recruitment_cnb_approval": {
+   "title": "C&B Approval",
+   "menus": {
+    "open": [
+     "/recruitment_cnb_approval"
+    ],
+    "edit": [
+     "/recruitment_cnb_approval"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "candidate_code": {
+     "type": "text",
+     "required": true
+    },
+    "name": {
+     "type": "text",
+     "required": true
+    },
+    "position": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    },
+    "ptk_no": {
+     "type": "text",
+     "required": false
+    },
+    "basic_salary": {
+     "type": "money",
+     "required": true
+    },
+    "join_date": {
+     "type": "date",
+     "required": true
+    }
+   }
+  },
+  "/recruitment_onboarding": {
+   "title": "Onboarding",
+   "menus": {
+    "open": [
+     "/recruitment_onboarding"
+    ],
+    "edit": [
+     "/recruitment_onboarding"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "kode_candidate": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "ptk": {
+     "type": "text",
+     "required": false
+    },
+    "jenis_kontrak": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "PKWT",
+      "PKWTT"
+     ]
+    },
+    "tanggal_bergabung": {
+     "type": "date",
+     "required": true
+    },
+    "nomor_surat": {
+     "type": "text",
+     "required": false
+    }
+   }
+  },
+  "/recruitment_shortlist": {
+   "title": "Shortlist",
+   "menus": {
+    "open": [
+     "/recruitment_shortlist"
+    ],
+    "edit": [
+     "/recruitment_shortlist"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "candidate_code": {
+     "type": "text",
+     "required": true
+    },
+    "name": {
+     "type": "text",
+     "required": true
+    },
+    "position": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    },
+    "vacancy": {
+     "type": "text",
+     "required": false
+    },
+    "source": {
+     "type": "ref",
+     "required": false,
+     "ref": "/recruitment_config/candidate_source"
+    },
+    "note": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/recruitment_failed_candidate": {
+   "title": "Failed Candidates",
+   "menus": {
+    "open": [
+     "/recruitment_failed_candidate"
+    ],
+    "edit": [
+     "/recruitment_failed_candidate"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "candidate_code": {
+     "type": "text",
+     "required": true
+    },
+    "name": {
+     "type": "text",
+     "required": true
+    },
+    "position": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    },
+    "stage": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Screening",
+      "Shortlist",
+      "Interview",
+      "Psychotest",
+      "Offering",
+      "MCU",
+      "Contract"
+     ]
+    },
+    "reason": {
+     "type": "text",
+     "required": true
+    },
+    "failed_date": {
+     "type": "date",
+     "required": true
+    },
+    "note": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/recruitment_contract_letter": {
+   "title": "Contract Letter",
+   "menus": {
+    "open": [
+     "/recruitment_contract_letter"
+    ],
+    "edit": [
+     "/recruitment_contract_letter"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "letter_no": {
+     "type": "text",
+     "required": true
+    },
+    "candidate_code": {
+     "type": "text",
+     "required": true
+    },
+    "name": {
+     "type": "text",
+     "required": true
+    },
+    "position": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    },
+    "company": {
+     "type": "ref",
+     "required": true,
+     "ref": "/perusahaan"
+    },
+    "jenis_kontrak": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "PKWT",
+      "PKWTT"
+     ]
+    },
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "end_date": {
+     "type": "date",
+     "required": false
+    },
+    "basic_salary": {
+     "type": "money",
+     "required": true
+    },
+    "sent_date": {
+     "type": "date",
+     "required": false
+    },
+    "signed_date": {
+     "type": "date",
+     "required": false
+    },
+    "note": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/recruitment_psychotest": {
+   "title": "Psychotest",
+   "menus": {
+    "open": [
+     "/recruitment_psychotest"
+    ],
+    "edit": [
+     "/recruitment_psychotest"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "candidate_code": {
+     "type": "text",
+     "required": true
+    },
+    "name": {
+     "type": "text",
+     "required": true
+    },
+    "email": {
+     "type": "email",
+     "required": true
+    },
+    "position": {
+     "type": "ref",
+     "required": true,
+     "ref": "/posisi"
+    },
+    "test_type": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Online",
+      "Offline"
+     ]
+    },
+    "test_date": {
+     "type": "date",
+     "required": true
+    },
+    "invitation_date": {
+     "type": "date",
+     "required": false
+    },
+    "score": {
+     "type": "num",
+     "required": false
+    },
+    "result": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Recommended",
+      "Considered",
+      "Not recommended"
+     ]
+    },
+    "note": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/ess_dinas_purchase": {
+   "title": "Business Trip Purchase",
+   "menus": {
+    "open": [
+     "/ess_dinas_purchase",
+     "/ess_dinas_purchase_report"
+    ],
+    "edit": [
+     "/ess_dinas_purchase"
+    ]
+   },
+   "employee": true,
+   "process": true,
+   "fields": {
+    "trip_no": {
+     "type": "text",
+     "required": true
+    },
+    "item": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Flight",
+      "Train",
+      "Bus",
+      "Ship",
+      "Hotel",
+      "Car rental",
+      "Other"
+     ]
+    },
+    "vendor": {
+     "type": "text",
+     "required": true
+    },
+    "booking_code": {
+     "type": "text",
+     "required": false
+    },
+    "purchase_date": {
+     "type": "date",
+     "required": true
+    },
+    "travel_date": {
+     "type": "date",
+     "required": false
+    },
+    "amount": {
+     "type": "money",
+     "required": true
+    },
+    "payment_method": {
+     "type": "ref",
+     "required": false,
+     "ref": "/ess_dinas_metode_pembayaran"
+    },
+    "booking_status": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Booked",
+      "Issued",
+      "Rescheduled",
+      "Canceled"
+     ]
+    },
+    "note": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/training_plan": {
+   "title": "Training Plan",
+   "menus": {
+    "open": [
+     "/training_plan"
+    ],
+    "edit": [
+     "/training_plan"
+    ]
+   },
+   "employee": false,
+   "process": true,
+   "fields": {
+    "title": {
+     "type": "text",
+     "required": true
+    },
+    "category": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Mandatory",
+      "Technical",
+      "Soft Skill",
+      "Leadership",
+      "Safety (K3)",
+      "Certification",
+      "Other"
+     ]
+    },
+    "provider": {
+     "type": "text",
+     "required": true
+    },
+    "method": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Internal",
+      "External",
+      "Online"
+     ]
+    },
+    "location": {
+     "type": "text",
+     "required": false
+    },
+    "start_date": {
+     "type": "date",
+     "required": true
+    },
+    "end_date": {
+     "type": "date",
+     "required": true
+    },
+    "participants": {
+     "type": "num",
+     "required": true
+    },
+    "budget": {
+     "type": "money",
+     "required": true
+    },
+    "actual_cost": {
+     "type": "money",
+     "required": false
+    },
+    "note": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/training_record": {
+   "title": "Training History",
+   "menus": {
+    "open": [
+     "/training_record",
+     "/hr_reminders"
+    ],
+    "edit": [
+     "/training_record"
+    ]
+   },
+   "employee": true,
+   "process": false,
+   "fields": {
+    "training_name": {
+     "type": "text",
+     "required": true
+    },
+    "plan_no": {
+     "type": "text",
+     "required": false
+    },
+    "provider": {
+     "type": "text",
+     "required": false
+    },
+    "training_date": {
+     "type": "date",
+     "required": true
+    },
+    "hours": {
+     "type": "num",
+     "required": false
+    },
+    "result": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Attended",
+      "Passed",
+      "Failed"
+     ]
+    },
+    "score": {
+     "type": "num",
+     "required": false
+    },
+    "certificate_no": {
+     "type": "text",
+     "required": false
+    },
+    "certificate_expiry": {
+     "type": "date",
+     "required": false
+    },
+    "cost": {
+     "type": "money",
+     "required": false
+    },
+    "note": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/offboarding": {
+   "title": "Offboarding Clearance",
+   "menus": {
+    "open": [
+     "/offboarding"
+    ],
+    "edit": [
+     "/offboarding"
+    ]
+   },
+   "employee": true,
+   "process": true,
+   "fields": {
+    "termination_no": {
+     "type": "text",
+     "required": false
+    },
+    "last_working_date": {
+     "type": "date",
+     "required": false
+    },
+    "progress": {
+     "type": "text",
+     "required": false
+    },
+    "items": {
+     "type": "area",
+     "required": false
+    },
+    "setup_code": {
+     "type": "text",
+     "required": false
+    },
+    "judul": {
+     "type": "text",
+     "required": false
+    },
+    "catatan": {
+     "type": "area",
+     "required": false
+    },
+    "form_date": {
+     "type": "date",
+     "required": false
+    },
+    "deadline": {
+     "type": "date",
+     "required": false
+    },
+    "bagian": {
+     "type": "text",
+     "required": false
+    },
+    "posisi": {
+     "type": "text",
+     "required": false
+    },
+    "resign_letter_date": {
+     "type": "date",
+     "required": false
+    },
+    "exit_form_date": {
+     "type": "date",
+     "required": false
+    },
+    "completion_date": {
+     "type": "date",
+     "required": false
+    },
+    "confirmed_by": {
+     "type": "text",
+     "required": false
+    },
+    "confirmed_name": {
+     "type": "text",
+     "required": false
+    },
+    "confirmed_via": {
+     "type": "text",
+     "required": false
+    }
+   },
+   "auto": true
+  },
+  "/exit_interview": {
+   "title": "Exit Interview",
+   "menus": {
+    "open": [
+     "/exit_interview"
+    ],
+    "edit": [
+     "/exit_interview"
+    ]
+   },
+   "employee": true,
+   "process": true,
+   "fields": {
+    "termination_no": {
+     "type": "text",
+     "required": false
+    },
+    "last_working_date": {
+     "type": "date",
+     "required": false
+    },
+    "interview_date": {
+     "type": "date",
+     "required": false
+    },
+    "interviewer": {
+     "type": "text",
+     "required": false
+    },
+    "answers": {
+     "type": "area",
+     "required": false
+    },
+    "setup_code": {
+     "type": "text",
+     "required": false
+    },
+    "judul": {
+     "type": "text",
+     "required": false
+    },
+    "pengantar": {
+     "type": "area",
+     "required": false
+    },
+    "company_name": {
+     "type": "text",
+     "required": false
+    },
+    "jabatan": {
+     "type": "text",
+     "required": false
+    },
+    "atasan": {
+     "type": "text",
+     "required": false
+    },
+    "join_date": {
+     "type": "date",
+     "required": false
+    },
+    "resign_date": {
+     "type": "date",
+     "required": false
+    },
+    "responden": {
+     "type": "text",
+     "required": false
+    },
+    "hrd_pic_type": {
+     "type": "text",
+     "required": false
+    },
+    "hrd_pic": {
+     "type": "text",
+     "required": false
+    },
+    "hrd_role": {
+     "type": "text",
+     "required": false
+    },
+    "answers_hrd": {
+     "type": "area",
+     "required": false
+    },
+    "employee_done": {
+     "type": "date",
+     "required": false
+    },
+    "employee_by": {
+     "type": "text",
+     "required": false
+    },
+    "hrd_done": {
+     "type": "date",
+     "required": false
+    }
+   },
+   "auto": true
+  },
+  "/clearance_item": {
+   "title": "Clearance Item",
+   "menus": {
+    "open": [
+     "/clearance_item"
+    ],
+    "edit": [
+     "/clearance_item"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "pic": {
+     "type": "emp",
+     "required": true
+    },
+    "urutan": {
+     "type": "num",
+     "required": false
+    },
+    "keterangan": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/clearance_setup": {
+   "title": "Exit Clearance Setup",
+   "menus": {
+    "open": [
+     "/clearance_setup"
+    ],
+    "edit": [
+     "/clearance_setup"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "draft": true,
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true,
+     "max": 50
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "judul": {
+     "type": "text",
+     "required": false
+    },
+    "catatan": {
+     "type": "area",
+     "required": false
+    },
+    "batas_hari": {
+     "type": "num",
+     "required": false
+    },
+    "perusahaan": {
+     "type": "refs",
+     "required": false,
+     "ref": "/perusahaan"
+    },
+    "kegiatan": {
+     "type": "area",
+     "required": true
+    }
+   }
+  },
+  "/exit_question": {
+   "title": "Exit Interview Question",
+   "menus": {
+    "open": [
+     "/exit_question"
+    ],
+    "edit": [
+     "/exit_question"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true
+    },
+    "pertanyaan": {
+     "type": "area",
+     "required": true
+    },
+    "jenis": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Multiple choice",
+      "Long text"
+     ]
+    },
+    "pilihan": {
+     "type": "area",
+     "required": false
+    },
+    "urutan": {
+     "type": "num",
+     "required": false
+    },
+    "wajib": {
+     "type": "bool",
+     "required": false
+    }
+   }
+  },
+  "/exit_interview_setup": {
+   "title": "Exit Interview Setup",
+   "menus": {
+    "open": [
+     "/exit_interview_setup"
+    ],
+    "edit": [
+     "/exit_interview_setup"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "draft": true,
+   "fields": {
+    "kode": {
+     "type": "text",
+     "required": true,
+     "max": 50
+    },
+    "nama": {
+     "type": "text",
+     "required": true
+    },
+    "judul": {
+     "type": "text",
+     "required": false
+    },
+    "pengantar": {
+     "type": "area",
+     "required": false
+    },
+    "perusahaan": {
+     "type": "refs",
+     "required": false,
+     "ref": "/perusahaan"
+    },
+    "bagian": {
+     "type": "area",
+     "required": true
+    },
+    "responden": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Employee only",
+      "Employee and HRD"
+     ]
+    },
+    "hrd_pic_type": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Job title",
+      "Organization",
+      "Employee"
+     ]
+    },
+    "hrd_pic": {
+     "type": "text",
+     "required": false
+    }
+   }
+  },
+  "/reminder_setup": {
+   "title": "Reminder Setup",
+   "menus": {
+    "open": [
+     "/reminder_setup",
+     "/hr_reminders"
+    ],
+    "edit": [
+     "/reminder_setup"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "jenis": {
+     "type": "sel",
+     "required": true,
+     "options": [
+      "Contract",
+      "Probation",
+      "Document",
+      "Certificate",
+      "Birthday",
+      "Work Anniversary"
+     ]
+    },
+    "hari": {
+     "type": "num",
+     "required": true
+    },
+    "review_by": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "None",
+      "Parent Job Title",
+      "Job Title"
+     ]
+    },
+    "review_titles": {
+     "type": "refs",
+     "required": false,
+     "ref": "/posisi"
+    },
+    "keterangan": {
+     "type": "area",
+     "required": false
+    }
+   }
+  },
+  "/thr_service_period": {
+   "title": "THR Service Period",
+   "menus": {
+    "open": [
+     "/thr_setup"
+    ],
+    "edit": [
+     "/thr_setup"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "kode": {
+     "required": true,
+     "type": "text",
+     "max": 50
+    },
+    "nama": {
+     "required": true,
+     "type": "text"
+    },
+    "baris": {
+     "required": true,
+     "type": "json"
+    }
+   }
+  },
+  "/thr_item": {
+   "title": "THR Item Master",
+   "menus": {
+    "open": [
+     "/thr_setup"
+    ],
+    "edit": [
+     "/thr_setup"
+    ]
+   },
+   "employee": false,
+   "process": false,
+   "fields": {
+    "kode": {
+     "required": true,
+     "type": "ref",
+     "ref": "/komponen_gaji"
+    },
+    "nama": {
+     "required": false,
+     "type": "text"
+    },
+    "pph": {
+     "required": true,
+     "type": "sel",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    }
+   }
+  }
+ }
+}

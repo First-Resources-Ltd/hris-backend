@@ -1,0 +1,9 @@
+### 1. Create Agama
+POST http://127.0.0.1:8000/api/agama
+Content-Type: application/json
+Accept: application/json
+
+{
+    "kode": "ISL1",
+    "nama": "ISLAM"
+}

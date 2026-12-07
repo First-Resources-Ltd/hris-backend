@@ -1,0 +1,21 @@
+<?php
+
+// The bridge to the apps of the other team: the recruitment portal (api-portal-recruitment) and, later, ESS
+// (api-employee-self-service). They keep their own code; HRIS answers the calls they made to the old api-hris.
+// (the user, 04-12-2026). Off unless HRIS_BRIDGE=on.
+return [
+    'enabled' => env('HRIS_BRIDGE', 'off') === 'on',
+
+    // the login of those apps is api-users-new: a token "id|encrypted token", made with its APP_KEY, kept in its
+    // personal_access_token table. The database connection of api-users-new and its key (base64:...) are set here.
+    'users_connection' => env('HRIS_BRIDGE_USERS_CONNECTION', 'hris_users'),
+    'users_key' => env('HRIS_BRIDGE_USERS_KEY'),
+    // its token table: personal_access_token (singular) in hr_master_2026
+    'users_table' => env('HRIS_BRIDGE_USERS_TABLE', 'personal_access_token'),
+    // the direct superiors of ESS (nik_superior_01 / _02), read through the same connection (the user, 05-12-2026)
+    'superiors_table' => env('HRIS_BRIDGE_SUPERIORS_TABLE', 'mst_biodata'),
+    // the app name HR signs in with in api-users-new
+    'hr_app' => 'hris_web',
+    // the app name an employee signs in with in api-users-new (ESS mobile); its NIK must be an employee of HRIS
+    'ess_app' => 'ess_mobile',
+];

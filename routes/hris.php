@@ -1,0 +1,275 @@
+<?php
+
+use App\Http\Controllers\Hris\AccessGroupController;
+use App\Http\Controllers\Hris\AttachmentController;
+use App\Http\Controllers\Hris\AuditController;
+use App\Http\Controllers\Hris\AuthController;
+use App\Http\Controllers\Hris\DraftController;
+use App\Http\Controllers\Hris\LaborCostController;
+use App\Http\Controllers\Hris\LetterTemplateController;
+use App\Http\Controllers\Hris\EmployeeController;
+use App\Http\Controllers\Hris\EmployeeRecordController;
+use App\Http\Controllers\Hris\MassLeaveController;
+use App\Http\Controllers\Hris\MasterController;
+use App\Http\Controllers\Hris\ModuleController;
+use App\Http\Controllers\Hris\OffboardingController;
+use App\Http\Controllers\Hris\BankAccountController;
+use App\Http\Controllers\Hris\NewEmployeeController;
+use App\Http\Controllers\Hris\PayrollController;
+use App\Http\Controllers\Hris\PayrollSetupController;
+use App\Http\Controllers\Hris\PolicyController;
+use App\Http\Controllers\Hris\DashboardController;
+use App\Http\Controllers\Hris\TransactionDeleteController;
+use App\Http\Controllers\Hris\SettingValueController;
+use App\Http\Controllers\Hris\MedicalClaimPayrollController;
+use App\Http\Controllers\Hris\MedicalController;
+use App\Http\Controllers\Hris\PersonalDataChangeController;
+use App\Http\Controllers\Hris\ReminderController;
+use App\Http\Controllers\Hris\ReportController;
+use App\Http\Controllers\Hris\RecruitmentPortalController;
+use App\Http\Controllers\Hris\SecurityController;
+use App\Http\Controllers\Hris\SystemController;
+use App\Http\Controllers\Hris\TimeController;
+use App\Http\Controllers\Hris\TransactionController;
+use App\Http\Controllers\Hris\UatController;
+use App\Http\Controllers\Hris\UserController;
+use App\Http\Controllers\Hris\WlkpController;
+use Illuminate\Support\Facades\Route;
+
+// HRIS API (prefix: hris-api). Separate from the routes and the login of the team in routes/api.php.
+
+Route::post('auth/login', [AuthController::class, 'login']);
+// the logo and the name of the company, also on the sign-in page
+Route::get('brand', [SettingValueController::class, 'brand']);
+
+Route::middleware('hris.session')->group(function () {
+    Route::get('auth/me', [AuthController::class, 'me']);
+    // the HR endpoints of the candidate portal, for the signed-in user (config/hris_portal.php)
+    Route::get('recruitment-recruiters', [RecruitmentPortalController::class, 'recruiters']);
+    Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'recruitment-portal/{path}', [RecruitmentPortalController::class, 'forward'])->where('path', '[A-Za-z0-9/_.@+-]+');
+    Route::post('auth/password', [AuthController::class, 'changePassword']);
+    Route::post('auth/confirm', [AuthController::class, 'confirmPassword']);
+    // two-step sign-in (2FA) of the user who is signed in
+    Route::post('auth/2fa/setup', [AuthController::class, 'twoFactorSetup']);
+    Route::post('auth/2fa/enable', [AuthController::class, 'twoFactorEnable']);
+    Route::post('auth/2fa/disable', [AuthController::class, 'twoFactorDisable']);
+    Route::post('auth/logout', [AuthController::class, 'logout']);
+
+    Route::get('audit-logs', [AuditController::class, 'index'])->middleware('hris.access:/audit_trail');
+
+    Route::middleware(['hris.uat:only', 'hris.access:admin'])->group(function () {
+        Route::get('uat/state', [UatController::class, 'state']);
+        Route::get('uat/records', [UatController::class, 'records']);
+        Route::post('uat/save', [UatController::class, 'save']);
+    });
+
+    Route::middleware('hris.uat:never')->group(function () {
+        // the menu and button depend on the list, so MasterController checks them
+        Route::get('policies', [PolicyController::class, 'index']);
+        Route::get('dashboard', DashboardController::class);
+        Route::get('settings/values', [SettingValueController::class, 'index']);
+        Route::get('medical/balances', [MedicalController::class, 'balances']);
+        Route::get('medical/runs', [MedicalController::class, 'runs']);
+        Route::get('medical/recap', [MedicalController::class, 'recap']);
+        // ESS Medical Claims paid through the payroll, read only (the user, 05-12-2026)
+        Route::get('medical/claims-payroll', [MedicalClaimPayrollController::class, 'index']);
+        // Contract, document and certificate reminders (the user, 04-12-2026)
+        Route::get('reminders', [ReminderController::class, 'index']);
+        // WLKP manpower report for Disnaker (the user, 04-12-2026)
+        Route::get('reports/wlkp', [WlkpController::class, 'index']);
+        Route::post('medical/generate', [MedicalController::class, 'generate']);
+        Route::post('medical/claims-payroll/post', [MedicalClaimPayrollController::class, 'post']);
+        Route::post('medical/claims-payroll/unpost', [MedicalClaimPayrollController::class, 'unpost']);
+        Route::post('medical/runs/{id}/unpost', [MedicalController::class, 'unpost'])->whereNumber('id');
+        Route::get('data-changes', [PersonalDataChangeController::class, 'index']);
+        Route::post('data-changes', [PersonalDataChangeController::class, 'store']);
+        Route::post('data-changes/{id}/{action}', [PersonalDataChangeController::class, 'action'])->whereNumber('id')->whereIn('action', ['approve', 'unapprove', 'cancel', 'post', 'unpost']);
+        // Mass Leave (Cuti Bersama): menu and button are checked in MassLeaveController
+        Route::get('mass-leaves', [MassLeaveController::class, 'index']);
+        Route::post('mass-leaves/check', [MassLeaveController::class, 'check']);
+        Route::post('mass-leaves', [MassLeaveController::class, 'store']);
+        Route::post('mass-leaves/{id}/cancel', [MassLeaveController::class, 'cancel'])->whereNumber('id');
+        Route::put('settings/values/{key}', [SettingValueController::class, 'update'])->where('key', '[A-Za-z]+');
+        Route::put('policies/{key}', [PolicyController::class, 'update'])->where('key', '[a-z]+');
+        Route::get('masters/collections', [MasterController::class, 'collections']);
+        Route::get('masters/bundle', [MasterController::class, 'bundle']);
+        Route::get('masters/lookup', [MasterController::class, 'lookup']);
+        Route::get('masters', [MasterController::class, 'index']);
+        Route::post('masters', [MasterController::class, 'store']);
+        Route::put('masters/{id}', [MasterController::class, 'update'])->whereNumber('id');
+        Route::post('masters/{id}/delete', [MasterController::class, 'destroy'])->whereNumber('id');
+        Route::post('masters/{id}/reveal', [MasterController::class, 'reveal'])->whereNumber('id');
+
+        // menu, button and data scope are checked in EmployeeController
+        Route::get('employees', [EmployeeController::class, 'index']);
+        Route::get('salaries', [EmployeeController::class, 'salaries']);
+        Route::get('employees/options', [EmployeeController::class, 'options']);
+        Route::get('employees/details', [EmployeeController::class, 'allDetails']);
+        Route::get('employees/assignments', [EmployeeRecordController::class, 'current']);
+        Route::whereNumber(['id', 'detail'])->group(function () {
+            Route::get('employees/{id}', [EmployeeController::class, 'show']);
+            Route::get('employees/{id}/salary-package', [EmployeeController::class, 'package']);
+            Route::put('employees/{id}', [EmployeeController::class, 'update']);
+            Route::post('employees/{id}/reveal', [EmployeeController::class, 'reveal']);
+            Route::post('employees/{id}/details', [EmployeeController::class, 'addDetail']);
+            Route::put('employees/{id}/details/{detail}', [EmployeeController::class, 'updateDetail']);
+            Route::post('employees/{id}/details/{detail}/reveal', [EmployeeController::class, 'reveal']);
+        });
+
+        Route::get('reports/payroll', [ReportController::class, 'payroll']);
+        Route::get('reports/data', [ReportController::class, 'data']);
+
+        // the rights are those of the employee or the transaction
+        Route::get('attachments', [AttachmentController::class, 'index']);
+        Route::post('attachments', [AttachmentController::class, 'store']);
+        Route::get('attachments/{id}', [AttachmentController::class, 'show'])->whereNumber('id');
+        Route::post('attachments/{id}/remove', [AttachmentController::class, 'remove'])->whereNumber('id');
+
+        // Letter Templates: menu and button are checked in LetterTemplateController; printing needs the rights of the transaction
+        Route::get('letter-templates', [LetterTemplateController::class, 'index']);
+        Route::get('letter-templates/fields', [LetterTemplateController::class, 'fields']);
+        Route::get('letter-templates/choices', [LetterTemplateController::class, 'choices']);
+        Route::post('letter-templates/detect', [LetterTemplateController::class, 'detect']);
+        Route::post('letter-templates/preview', [LetterTemplateController::class, 'preview']);
+        Route::post('letter-templates', [LetterTemplateController::class, 'store']);
+        Route::get('letter-templates/{id}', [LetterTemplateController::class, 'download'])->whereNumber('id');
+        Route::put('letter-templates/{id}', [LetterTemplateController::class, 'update'])->whereNumber('id');
+        Route::post('letter-templates/{id}/status', [LetterTemplateController::class, 'status'])->whereNumber('id');
+        Route::post('letter-templates/{id}/delete', [LetterTemplateController::class, 'destroy'])->whereNumber('id');
+        Route::post('letter-templates/{id}/post', [LetterTemplateController::class, 'post'])->whereNumber('id');
+        Route::post('letter-templates/{id}/unpost', [LetterTemplateController::class, 'unpost'])->whereNumber('id');
+        Route::post('letters', [LetterTemplateController::class, 'print']);
+
+        // menu, button and data scope are checked in PayrollSetupController
+        Route::get('payroll/rates', [PayrollSetupController::class, 'rates']);
+        Route::post('payroll/rates', [PayrollSetupController::class, 'saveRate']);
+        Route::post('payroll/rates/{id}/delete', [PayrollSetupController::class, 'deleteRate'])->whereNumber('id');
+        Route::post('payroll/rates/{id}/post', [PayrollSetupController::class, 'postRate'])->whereNumber('id');
+        Route::post('payroll/rates/{id}/{action}', [PayrollSetupController::class, 'approveRate'])->whereNumber('id')->whereIn('action', ['approve', 'unapprove']);
+        Route::get('payroll/loans', [PayrollSetupController::class, 'loans']);
+        Route::post('payroll/loans/{id}/eliminate', [PayrollSetupController::class, 'eliminate'])->whereNumber('id');
+        Route::post('payroll/loans/{id}/undo', [PayrollSetupController::class, 'undoElimination'])->whereNumber('id');
+        Route::get('payroll/statutory', [PayrollSetupController::class, 'statutory']);
+        Route::post('payroll/statutory', [PayrollSetupController::class, 'saveStatutory']);
+
+        // menu, button and data scope are checked in TimeController
+        Route::get('leave/balances', [TimeController::class, 'balances']);
+        Route::post('leave/generate', [TimeController::class, 'generate']);
+        Route::get('attendance/taps', [TimeController::class, 'taps']);
+        Route::post('attendance/taps', [TimeController::class, 'upload']);
+        Route::get('attendance/days', [TimeController::class, 'days']);
+
+        // menu, button, data scope and status are checked in ModuleController
+        Route::get('modules', [ModuleController::class, 'types']);
+        Route::get('modules/records', [ModuleController::class, 'index']);
+        Route::post('modules/records', [ModuleController::class, 'store']);
+        Route::put('modules/records/{id}', [ModuleController::class, 'update'])->whereNumber('id');
+        Route::post('modules/records/{id}/status', [ModuleController::class, 'status'])->whereNumber('id');
+        Route::post('modules/records/{id}/delete', [ModuleController::class, 'destroy'])->whereNumber('id');
+        Route::get('offboarding/hold', [OffboardingController::class, 'hold']);
+        Route::get('offboarding/missing', [OffboardingController::class, 'missing']);
+        Route::post('offboarding/make', [OffboardingController::class, 'make']);
+        Route::get('exit-interview/reasons', [OffboardingController::class, 'reasons']);
+        Route::get('exit-interview/analysis', [OffboardingController::class, 'analysis']);
+        Route::post('offboarding/{id}/items', [OffboardingController::class, 'items'])->whereNumber('id');
+        Route::post('offboarding/{id}/submit', [OffboardingController::class, 'submit'])->whereNumber('id');
+        Route::post('exit-interview/{id}/answers', [OffboardingController::class, 'answers'])->whereNumber('id');
+
+        // menu, button, data scope and status are checked in PayrollController and its services
+        // Save as Draft: only the own drafts, only with access to the menu (DraftController)
+        Route::get('drafts', [DraftController::class, 'index']);
+        Route::post('drafts', [DraftController::class, 'save']);
+        Route::delete('drafts/{id}', [DraftController::class, 'destroy'])->whereNumber('id');
+
+        // Labor Costing: menu, button and data scope are checked in LaborCostController
+        Route::get('labor/setup', [LaborCostController::class, 'setup']);
+        Route::post('labor/accounts', [LaborCostController::class, 'saveAccount']);
+        Route::put('labor/accounts/{id}', [LaborCostController::class, 'saveAccount'])->whereNumber('id');
+        Route::post('labor/cost-centers', [LaborCostController::class, 'saveCostCenter']);
+        Route::put('labor/cost-centers/{id}', [LaborCostController::class, 'saveCostCenter'])->whereNumber('id');
+        Route::post('labor/accounts/{id}/delete', [LaborCostController::class, 'deleteAccount'])->whereNumber('id');
+        Route::post('labor/cost-centers/{id}/delete', [LaborCostController::class, 'deleteCostCenter'])->whereNumber('id');
+        Route::put('labor/mappings', [LaborCostController::class, 'saveMappings']);
+        Route::get('labor/allocations', [LaborCostController::class, 'allocations']);
+        Route::post('labor/allocations', [LaborCostController::class, 'saveAllocations']);
+        Route::get('labor/allocations/employee/{employee}', [LaborCostController::class, 'history'])->whereNumber('employee');
+        Route::post('labor/allocations/{id}/cancel', [LaborCostController::class, 'cancelAllocation'])->whereNumber('id');
+        Route::get('labor/report', [LaborCostController::class, 'report']);
+        Route::get('labor/report/employees', [LaborCostController::class, 'employees']);
+        Route::get('labor/journal', [LaborCostController::class, 'journal']);
+
+        Route::get('payroll/runs', [PayrollController::class, 'index']);
+        Route::get('payroll/candidates', [PayrollController::class, 'candidates']);
+        Route::get('payroll/criteria', [PayrollController::class, 'criteria']);
+        Route::get('payroll/rule-check', [PayrollController::class, 'ruleCheck']);
+        Route::post('payroll/generate', [PayrollController::class, 'generate']);
+        Route::get('payroll/final', [PayrollController::class, 'finalResults']);
+        Route::get('payroll/final/cases', [PayrollController::class, 'finalCases']);
+        Route::post('payroll/final', [PayrollController::class, 'finalProcess']);
+        Route::whereNumber(['id', 'result'])->group(function () {
+            Route::get('payroll/runs/{id}/results', [PayrollController::class, 'results']);
+            Route::get('payroll/runs/{id}/results/{result}', [PayrollController::class, 'show']);
+            Route::get('payroll/runs/{id}/bank-file', [PayrollController::class, 'bankFile']);
+            Route::get('payroll/runs/{id}/unpaid', [BankAccountController::class, 'unpaid'])->whereNumber('id');
+            Route::post('payroll/payments/{payment}/pay', [BankAccountController::class, 'pay'])->whereNumber('payment');
+            Route::get('bank-accounts', [BankAccountController::class, 'index']);
+            Route::post('payroll/runs/{id}/{action}', [PayrollController::class, 'action'])
+                ->whereIn('action', ['post', 'unpost', 'ungenerate', 'transfer', 'cancel-transfer', 'pay', 'cancel-payment']);
+            Route::post('payroll/final/{result}/cancel', [PayrollController::class, 'finalCancel']);
+        });
+
+        // the menu depends on the kind of record: see EmployeeRecordController
+        Route::where(['id' => '[0-9]+', 'record' => '[0-9]+', 'kind' => '[A-Z_]+'])->group(function () {
+            Route::get('employees/{id}/records/{kind}', [EmployeeRecordController::class, 'index']);
+            Route::post('employees/{id}/records/{kind}', [EmployeeRecordController::class, 'store']);
+            Route::put('employees/{id}/records/{kind}/{record}', [EmployeeRecordController::class, 'update']);
+            Route::post('employees/{id}/records/{kind}/{record}/reveal', [EmployeeRecordController::class, 'reveal']);
+        });
+
+        // menu, button, data scope and status are checked in NewEmployeeController
+        Route::get('new-employees', [NewEmployeeController::class, 'index']);
+        Route::post('new-employees', [NewEmployeeController::class, 'store']);
+        Route::post('new-employees/check-cards', [NewEmployeeController::class, 'checkCards']);
+        Route::get('new-employees/{id}', [NewEmployeeController::class, 'show'])->whereNumber('id');
+        Route::put('new-employees/{id}', [NewEmployeeController::class, 'update'])->whereNumber('id');
+        Route::post('new-employees/{id}/{action}', [NewEmployeeController::class, 'action'])->whereNumber('id')
+            ->whereIn('action', ['approve', 'unapprove', 'cancel', 'post', 'unpost']);
+
+        // menu, button, data scope and status are checked in TransactionController
+        Route::get('transactions/types', [TransactionController::class, 'types']);
+        Route::get('transactions/hint', [TransactionController::class, 'hint']);
+        Route::get('transactions', [TransactionController::class, 'index']);
+        Route::post('transactions', [TransactionController::class, 'store']);
+        Route::get('transactions/{id}', [TransactionController::class, 'show'])->whereNumber('id');
+        Route::put('transactions/{id}', [TransactionController::class, 'update'])->whereNumber('id');
+        Route::post('transactions/{id}/delete', TransactionDeleteController::class)->whereNumber('id');
+        Route::post('transactions/{id}/{action}', [TransactionController::class, 'action'])->whereNumber('id')
+            ->whereIn('action', ['approve', 'unapprove', 'cancel', 'post', 'unpost']);
+    });
+
+    // an Administrator, or a user who administers some user groups: UserController keeps the latter to those groups
+    Route::middleware('hris.access:useradmin')->group(function () {
+        Route::get('users', [UserController::class, 'index']);
+        Route::get('users/groups', [UserController::class, 'groups']);
+        Route::post('users', [UserController::class, 'store']);
+        Route::put('users/{id}', [UserController::class, 'update'])->whereNumber('id');
+        Route::post('users/{id}/reset-password', [UserController::class, 'resetPassword'])->whereNumber('id');
+        Route::post('users/{id}/reset-2fa', [UserController::class, 'resetTwoFactor'])->whereNumber('id');
+        Route::post('users/{id}/unblock', [UserController::class, 'unblock'])->whereNumber('id');
+    });
+
+    // accounts and rights decide what everyone can do, so only an Administrator manages the groups
+    Route::middleware('hris.access:admin')->group(function () {
+        Route::get('access-groups', [AccessGroupController::class, 'index']);
+        Route::post('access-groups', [AccessGroupController::class, 'store']);
+        Route::put('access-groups/{id}', [AccessGroupController::class, 'update'])->whereNumber('id');
+        Route::post('access-groups/{id}/delete', [AccessGroupController::class, 'destroy'])->whereNumber('id');
+        Route::get('access-groups/{id}/members', [AccessGroupController::class, 'members'])->whereNumber('id');
+
+        Route::get('settings/security', [SecurityController::class, 'show']);
+        Route::get('system/info', [SystemController::class, 'info']);
+        Route::post('system/backup', [SystemController::class, 'backup']);
+        Route::get('system/backups/{name}', [SystemController::class, 'download'])->where('name', '[A-Za-z0-9_.]+');
+        Route::put('settings/security', [SecurityController::class, 'update']);
+    });
+});
