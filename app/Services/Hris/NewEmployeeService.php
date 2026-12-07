@@ -1,0 +1,608 @@
+<?php
+
+namespace App\Services\Hris;
+
+use App\Http\Controllers\Hris\HrisStop;
+use App\Services\Hris\Transactions\Membership;
+use DateTimeImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * The rules and the posting of New Employee. Everything runs in a database transaction that starts with lock(), so two
+ * candidates never get the same employee ID, card or account.
+ *
+ * Saved data: profile, parts (salary, bank, tax, BPJS) and lists (family, education, cards …). Numbers are only kept as
+ * {encrypted, hash, last4}; salary_items is encrypted by the caller with the other salary fields.
+ */
+class NewEmployeeService
+{
+    private const LISTS = ['family', 'education', 'id_card', 'emergency', 'job_experience'];
+
+    private array $errors = [];
+
+    public function __construct(private FieldRules $rules, private EmployeeDetails $details, private EmployeeScope $scope,
+        private PolicyService $policies, private PayrollLock $payroll, private SalaryVault $vault)
+    {
+    }
+
+    public function lock(): void
+    {
+        $key = ['sequence_key' => 'lock.new_employee', 'reset_key' => 'all'];
+        $this->db()->table('number_sequences')->insertOrIgnore($key + ['last_number' => 0, 'updated_at' => HrisTime::now()]);
+        $this->db()->table('number_sequences')->where($key)->lockForUpdate()->first();
+    }
+
+    /**
+     * Checks what the user sent. A number that is not sent stays as it was; a row of a list is recognised by its "key".
+     *
+     * @param  array  $old  the saved data, or []
+     */
+    public function check(array $in, array $old, object $user, ?int $id): array
+    {
+        $this->errors = [];
+        $this->known($in, ['profile', 'lists', ...array_keys(config('hris_new_employee.parts'))], '');
+        $out = ['profile' => $this->fields('profile', config('hris_new_employee.profile'), $in['profile'] ?? null, $old['profile'] ?? [])];
+        foreach (config('hris_new_employee.parts') as $part => $fields) {
+            $out[$part] = $this->part($part, $fields, $in[$part] ?? [], $old[$part] ?? []);
+        }
+        $out['lists'] = $this->lists($in['lists'] ?? [], $old['lists'] ?? []);
+        $this->stop();
+
+        return $this->rules($out, $user, $id);
+    }
+
+    /** The same rules again for saved data: masters, policies and other employees can have changed. */
+    public function recheck(array $data, object $user, int $id): array
+    {
+        $in = ['profile' => $data['profile'], 'lists' => []];
+        foreach (config('hris_new_employee.parts') as $part => $fields) {
+            $in[$part] = array_filter($data[$part], fn ($v, $k) => empty($fields[$k]['secret']) && $v !== '', ARRAY_FILTER_USE_BOTH);
+        }
+        foreach ($data['lists'] as $list => $rows) {
+            $in['lists'][$list] = array_map(fn ($r) => $r['data'] + ['key' => $r['key']], $rows);
+        }
+        // choices and codes are checked as new values, so one that is not active any more is found
+        $old = ['lists' => array_map(fn ($rows) => array_map(fn ($r) => ['data' => []] + $r, $rows), $data['lists'])];
+        foreach (config('hris_new_employee.secrets') as $path => $purpose) {
+            [$part, $k] = explode('.', $path);
+            $old[$part][$k] = $data[$part][$k] ?? null;
+        }
+
+        return $this->check($in, $old, $user, $id);
+    }
+
+    /** The data for the screen: numbers are encrypted in the database only and shown whole (decision of the user, 03-12-2026). */
+    public function view(array $data): array
+    {
+        $out = $data;
+        foreach (config('hris_new_employee.secrets') as $path => $purpose) {
+            [$part, $k] = explode('.', $path);
+            $out[$part][$k] = $this->shown($data[$part][$k] ?? null, $purpose);
+        }
+        foreach ($data['lists'] as $list => $rows) {
+            $no = config("hris_employee.sections.$list.number");
+            $out['lists'][$list] = array_map(fn ($r) => ['key' => $r['key']] + $r['data'] + ($no ? [$no => $this->shown($r['number'] ?? null, 'employee:'.$list)] : []), $rows);
+        }
+
+        return $out;
+    }
+
+    /** Columns of the transaction that follow the data. */
+    public function columns(array $data): array
+    {
+        $p = $data['profile'];
+
+        return [
+            // the employee ID is reserved until the transaction is canceled
+            'number' => $p['employee_no'] === '' ? null : $p['employee_no'],
+            'subject_name' => $p['full_name'], 'transaction_date' => $p['join_date'], 'effective_date' => $p['join_date'], 'reason_code' => $p['recruitment_type'],
+            'company_code' => $p['company_code'], 'location_code' => $p['physical_location_code'], 'department_code' => $p['department_code'], 'job_level_code' => $p['job_level_code'],
+        ];
+    }
+
+    /** Salary rows of the transaction. They count as the salary from the join date when it is posted. */
+    public function saveLines(int $id, ?int $employeeId, array $data): void
+    {
+        $db = $this->db()->table('transaction_lines');
+        (clone $db)->where('transaction_id', $id)->delete();
+        $n = 0;
+        foreach (json_decode($data['salary']['salary_items'], true) as $code => $amount) {
+            (clone $db)->insert(['transaction_id' => $id, 'line_no' => ++$n, 'item_code' => (string) $code, 'effective_from' => $data['profile']['join_date'],
+                'amount_encrypted' => $this->vault->seal(SalaryVault::purpose('transaction_lines.amount', $employeeId ?? ''), $amount)]);
+        }
+    }
+
+    /** Makes the employee. @return array{0:int, 1:string} the id and the employee ID */
+    public function post(int $transactionId, array $data, object $user): array
+    {
+        $p = $data['profile'];
+        $no = $p['employee_no'] !== '' ? $p['employee_no'] : $this->policies->next('emp', 'empid', $p['join_date'], fn (string $n) => $this->taken($n, $transactionId) !== null);
+        $by = ['created_at' => HrisTime::now(), 'created_by' => $user->id];
+        $empty = fn (array $a) => array_map(fn ($v) => $v === '' ? null : $v, $a);
+        $copy = ['company_code', 'physical_location_code', 'payroll_location_code', 'department_code', 'job_title_code', 'job_level_code', 'employee_type_code',
+            'join_date', 'start_date', 'contract_start', 'contract_end', 'point_of_hire_code', ...config('hris_new_employee.same')];
+        $grade = mb_strtoupper(mb_substr($p['job_level_code'], 0, 1));
+        $id = $this->db()->table('employees')->insertGetId(array_merge($empty(array_intersect_key($p, array_flip($copy))), [
+            'employee_no' => $no, 'previous_employee_no' => $p['previous_employee_no'] === '' ? null : $p['previous_employee_no'],
+            'employment_status' => 'Active', 'is_foreign_worker' => $p['is_foreign_worker'] === 'Yes',
+            'birth_place' => $this->master('/kota', $p['birth_city_code'], 'name'), 'homebase_code' => $p['physical_location_code'],
+            'grade_code' => $this->db()->table('master_records')->where('collection', '/golongan')->where('record_key', $grade)->value('record_key'),
+        ], $this->number('tax_number', $data['tax']['tax_number'] ?? null), $by));
+        $this->db()->table('employees')->where('id', $id)->update([
+            'base_salary_encrypted' => $this->vault->seal(SalaryVault::purpose('employees.base_salary', $id), json_decode($data['salary']['salary_items'], true)[$this->basicItem($data['salary']['template'])]),
+        ]);
+        foreach ($data['lists'] as $list => $rows) {
+            foreach (array_values($rows) as $i => $r) {
+                $this->db()->table('employee_details')->insert($this->details->columns($id, null, $list, $r['data'], [], $this->number('number', $r['number'] ?? null))
+                    + ['employee_id' => $id, 'section' => $list, 'sequence' => $i + 1, 'is_active' => true] + $by);
+            }
+        }
+        $from = fn (string $part) => ($data[$part]['effective_from'] ?? '') !== '' ? $data[$part]['effective_from'] : $p['join_date'];
+        $add = fn (string $type, array $v) => $this->db()->table('employee_assignments')->insert($empty($v) + ['employee_id' => $id, 'type' => $type,
+            'source_transaction_id' => $transactionId, 'is_active' => true, 'effective_from' => $p['join_date']] + $by);
+        // KPP and the BU BPJS come from the combination settings, as a PCN (the user, 05-12-2026); without a setting the entered one stays
+        $auto = Membership::resolve(['company' => (string) $p['company_code'], 'location' => (string) $p['physical_location_code'], 'level' => (string) $p['job_level_code']]);
+        foreach (['KPP' => ['tax', 'kpp'], 'BPJS_HEALTH' => ['bpjs_health', 'registration_code'], 'BPJS_EMPLOYMENT' => ['bpjs_employment', 'registration_code']] as $kind => [$part, $k]) {
+            if ($auto[$kind] !== null) {
+                $data[$part][$k] = $auto[$kind];
+            }
+        }
+        $add('SALARY_TEMPLATE', ['code' => $data['salary']['template']]);
+        foreach (['PTKP' => 'ptkp', 'PPH_TEMPLATE' => 'pph_template', 'KPP' => 'kpp'] as $type => $k) {
+            if ($data['tax'][$k] !== '') {
+                // PTKP counts from the join date, as on port 3100
+                $add($type, ['code' => $data['tax'][$k], 'effective_from' => $type === 'PTKP' ? $p['join_date'] : $from('tax')]);
+            }
+        }
+        $h = $data['bpjs_health'];
+        $member = $h['is_member'] !== 'No';
+        $add('BPJS_HEALTH', ['code' => $this->firstActive('/bpjs_kesehatan'), 'is_member' => $member, 'reason_code' => $member ? '' : $h['reason_code'],
+            'registration_code' => $member ? $h['registration_code'] : '', 'effective_from' => $from('bpjs_health')] + $this->number('member_no', $member ? $h['member_no'] ?? null : null));
+        $t = $data['bpjs_employment'];
+        $add('BPJS_EMPLOYMENT', ['code' => $t['template'] !== '' ? $t['template'] : $this->firstActive('/bpjs_tk'), 'is_member' => true,
+            'registration_code' => $t['registration_code'], 'effective_from' => $from('bpjs_employment')] + $this->number('member_no', $t['member_no'] ?? null));
+        $b = $data['bank'];
+        if ($b['account_type'] !== '') {
+            $this->db()->table('employee_bank_accounts')->insert($empty(['bank_code' => $b['bank_code'], 'account_holder' => $b['account_holder'], 'account_type' => $b['account_type']])
+                + $this->number('account', $b['account'] ?? null) + ['employee_id' => $id, 'effective_from' => $p['join_date'], 'is_active' => true, 'source_transaction_id' => $transactionId] + $by);
+        }
+
+        return [$id, $no];
+    }
+
+    /** Why the employee cannot be taken back now, or null. */
+    public function blocked(object $row): ?string
+    {
+        $months = $this->payroll->posted((int) $row->employee_id, substr($row->effective_date, 0, 7));
+        if ($months) {
+            return 'Payroll '.implode(', ', $months).' is already posted. Unpost that payroll first.';
+        }
+        $other = $this->db()->table('transactions')->where('employee_id', $row->employee_id)->where('id', '<>', $row->id)->where('status', '<>', 'Canceled')
+            ->lockForUpdate()->get(['type', 'number'])->first();
+
+        return $other ? 'This employee has other transactions ('.($other->number ?? $other->type).'). Unpost and cancel those first.' : null;
+    }
+
+    /**
+     * Nothing is deleted: the employee becomes a hidden record without an employee ID, and its data do not count any more.
+     * Posting again makes a new employee.
+     */
+    public function unpost(int $employeeId, object $user): void
+    {
+        $by = ['updated_at' => HrisTime::now(), 'updated_by' => $user->id];
+        foreach (['employee_details', 'employee_assignments', 'employee_bank_accounts'] as $table) {
+            $this->db()->table($table)->where('employee_id', $employeeId)->where('is_active', true)->update(['is_active' => false, 'version' => DB::raw('version + 1')] + $by);
+        }
+        $e = $this->db()->table('employees')->where('id', $employeeId)->lockForUpdate()->first(['data']);
+        $this->db()->table('employees')->where('id', $employeeId)->update(['employee_no' => EmployeeScope::UNPOSTED.$employeeId, 'employment_status' => 'Inactive',
+            'version' => DB::raw('version + 1'), 'data' => json_encode(['unposted' => true] + (json_decode($e->data ?? '{}', true) ?: []))] + $by);
+    }
+
+    private function rules(array $d, object $user, ?int $id): array
+    {
+        $p = &$d['profile'];
+        $p['full_name'] = mb_strtoupper(preg_replace('/\s+/u', ' ', $p['full_name']));
+        $p['start_date'] = $p['start_date'] === '' ? $p['join_date'] : $p['start_date'];
+        if ($p['start_date'] < $p['join_date']) {
+            $this->error('profile.start_date', 'The start date is before the join date.');
+        }
+        $months = (int) ($this->master('/tipe_karyawan', $p['employee_type_code'])['bulan'] ?? 0);
+        if ($months < 1) {
+            $p['contract_start'] = $p['contract_end'] = '';
+        } else {
+            $p['contract_start'] = $p['contract_start'] === '' ? $p['join_date'] : $p['contract_start'];
+            $p['contract_end'] = $p['contract_end'] === '' ? (new DateTimeImmutable($p['contract_start']))->modify("+$months months")->modify('-1 day')->format('Y-m-d') : $p['contract_end'];
+            if ($p['contract_start'] < $p['join_date']) {
+                $this->error('profile.contract_start', 'The contract starts before the join date.');
+            }
+            if ($p['contract_end'] < $p['contract_start']) {
+                $this->error('profile.contract_end', 'The contract ends before it starts.');
+            }
+        }
+        $this->identity($p, $user, $id);
+        $this->job($p, $user);
+        $this->salary($d);
+        $this->cards($d, $id);
+        $highest = count(array_filter($d['lists']['education'], fn ($r) => $r['data']['terakhir'] === 'Yes'));
+        if ($d['lists']['education'] && $highest !== 1) {
+            $this->error('lists.education', 'Mark one education as the highest.');
+        }
+        if ($p['recruitment_type'] !== 'Rehire' && $p['is_fresh_graduate'] !== 'Yes' && $this->policies->value('emp', 'ne_exp') !== 'No' && ! $d['lists']['job_experience']) {
+            $this->error('lists.job_experience', 'Add at least one work experience (not needed for a fresh graduate).');
+        }
+        $this->bankAndBpjs($d, $id);
+        $this->stop();
+
+        return $d;
+    }
+
+    private function identity(array $p, object $user, ?int $id): void
+    {
+        if ($p['employee_no'] === '') {
+            if (($this->policies->numbering('emp', 'empid')['method'] ?? '') === 'Manual') {
+                $this->error('profile.employee_no', 'Enter the employee ID: it is manual in the Personnel Policy.');
+            }
+        } elseif (($why = $this->taken($p['employee_no'], $id)) !== null) {
+            $this->error('profile.employee_no', $why);
+        }
+        if ($p['recruitment_type'] !== 'Rehire') {
+            if ($p['previous_employee_no'] !== '') {
+                $this->error('profile.previous_employee_no', 'Only for a rehire.');
+            }
+
+            return;
+        }
+        // an employee outside the data scope is also "not found"
+        if ($p['previous_employee_no'] === '') {
+            return;
+        }
+        $old = $this->scope->employees($user)->where('employees.employee_no', $p['previous_employee_no'])->value('employees.employment_status');
+        if ($old !== 'Inactive') {
+            $this->error('profile.previous_employee_no', $old === null ? 'Choose the former employee.' : 'This employee is still active.');
+        }
+    }
+
+    private function job(array $p, object $user): void
+    {
+        if (! $this->scope->allows($user, ['company' => $p['company_code'], 'location' => $p['physical_location_code'], 'department' => $p['department_code'], 'job_level' => $p['job_level_code']])) {
+            $this->error('profile.company_code', 'This company, location, organization or job level is outside your data access.');
+        }
+        $places = array_column($this->masters('/detail_perusahaan', fn ($m) => ($m['kode_perusahaan'] ?? '') === $p['company_code']), 'kode_lokasi');
+        // only the payroll location follows Company Location; the work location may be any location (the user, 05-12-2026)
+        foreach (['payroll_location_code'] as $k) {
+            if ($places && ! in_array($p[$k], $places, true)) {
+                $this->error("profile.$k", 'This is not a location of the company (Company Location).');
+            }
+        }
+        // titles without a location count everywhere; without any of those, every title of the organization counts.
+        // Only when Personnel Policy › Job Title follows Organization is Yes (the user chose No for now, 02-12-2026).
+        $titles = $this->policies->value('emp', 'jt_org') === 'Yes' ? $this->masters('/trn_posisi', fn ($m) => ($m['kode_department'] ?? '') === $p['department_code']) : [];
+        $here = array_filter($titles, fn ($m) => in_array($m['kode_lokasi'] ?? '', ['', null, $p['physical_location_code']], true));
+        if ($titles && ! in_array($p['job_title_code'], array_column($here ?: $titles, 'kode_posisi'), true)) {
+            $this->error('profile.job_title_code', 'This job title is not linked to the organization.');
+        }
+        $levels = $this->db()->table('master_records')->where('collection', '/tingkat_jabatan')->where('status', 'Active')->pluck('record_key')->all();
+        usort($levels, 'strnatcasecmp');
+        $title = $this->master('/posisi', $p['job_title_code']) ?? [];
+        $first = ($title['level_start'] ?? '') ?: ($title['kode_tingkat_jabatan'] ?? '');
+        $a = array_search($first, $levels, true);
+        $z = array_search(($title['level_end'] ?? '') ?: $first, $levels, true);
+        $range = $a === false || $z === false ? $levels : array_slice($levels, min($a, $z), abs($z - $a) + 1);
+        if (! in_array($p['job_level_code'], $range, true)) {
+            $this->error('profile.job_level_code', 'Choose a job level of this job title: '.implode(', ', $range).'.');
+        }
+        $master = $this->policies->value('pay', 'bpc_basis') === 'City' ? '/kota' : '/provinsi';
+        if (! $this->db()->table('master_records')->where('collection', $master)->where('record_key', $p['point_of_hire_code'])->where('status', 'Active')->exists()) {
+            $this->error('profile.point_of_hire_code', 'Choose the point of hire from the '.($master === '/kota' ? 'City' : 'Province').' master.');
+        }
+    }
+
+    private function salary(array &$d): void
+    {
+        $s = &$d['salary'];
+        $own = $this->masters('/template_gaji', fn ($m) => in_array($m['kode_perusahaan'] ?? '', ['', null, $d['profile']['company_code']], true), true);
+        if ($s['template'] === '' && count($own) === 1) {
+            $s['template'] = (string) array_key_first($own);
+        }
+        if (! isset($own[$s['template']])) {
+            $this->error('salary.template', $s['template'] === '' ? 'Choose the salary template.' : 'This is not a salary template of the company.');
+
+            return;
+        }
+        $allowed = $this->templateItems($s['template']);
+        $basic = $this->basicItem($s['template']);
+        $amounts = array_filter(json_decode($s['salary_items'], true), fn ($v) => bccomp($v, '0', 2) > 0);
+        $bad = [];
+        foreach (array_keys($amounts) as $code) {
+            $code = (string) $code;
+            if (! in_array($code, $allowed, true)) {
+                $bad[] = "$code is not in the salary template";
+            } elseif ($code !== $basic && ! $this->individual($code)) {
+                $bad[] = "$code is not an Individual item";
+            }
+        }
+        if ($bad) {
+            $this->error('salary.salary_items', implode('; ', $bad).'.');
+        } elseif ($basic === null || ! isset($amounts[$basic])) {
+            $this->error('salary.salary_items', 'Enter the basic salary.');
+        }
+        $s['salary_items'] = json_encode((object) $amounts, JSON_THROW_ON_ERROR);
+    }
+
+    private function individual(string $code): bool
+    {
+        $m = $this->master('/komponen_gaji', $code);
+        $allowance = in_array($code, [$this->policies->value('pay', 'tp_code'), $this->policies->value('pay', 'ik_code')], true);
+
+        // an individual deduction (e.g. D99) too, as in a salary decision (the user, 03-12-2026)
+        return $m !== null && ! in_array($code, config('hris.basic_items'), true)
+            && ($allowance || (strcasecmp((string) ($m['metode'] ?? ''), 'Individual') === 0 && ($m['sistem'] ?? '') === ''));
+    }
+
+    /** @return string[] */
+    private function templateItems(string $template): array
+    {
+        return array_values(array_filter(array_map('trim', explode(',', (string) ($this->master('/template_gaji', $template)['tpl_items'] ?? ''))), fn ($x) => $x !== ''));
+    }
+
+    private function basicItem(string $template): ?string
+    {
+        $items = $this->templateItems($template);
+
+        return array_values(array_intersect($items, config('hris.basic_items')))[0] ?? $items[0] ?? null;
+    }
+
+    private function cards(array $d, ?int $id): void
+    {
+        $cards = $d['lists']['id_card'];
+        if (! $cards) {
+            $this->error('lists.id_card', 'Add at least one identity card.');
+        }
+        $kind = fn (string $t) => preg_match('/^KTP/i', $t) ? 'KTP' : (preg_match('/pas+por|kitas|kitap|visa|^SIM/i', $t) ? 'Limited' : 'Other');
+        $seen = [];
+        $mine = [];
+        foreach ($cards as $c) {
+            $x = $c['data'];
+            $t = $x['tipe'];
+            if ($kind($t) === 'KTP' && $d['profile']['id_card_address'] === '') {
+                $this->error('profile.id_card_address', 'Fill the address of the KTP.');
+            }
+            if ($x['exp'] === '' && ($kind($t) === 'Limited' || $x['seumur'] === 'No')) {
+                $this->error('lists.id_card', "$t: fill the date until which it is valid.");
+            }
+            if (isset($seen[$t.$c['number']['hash']])) {
+                $this->error('lists.id_card', "$t: the same number is entered twice.");
+            }
+            $seen[$t.$c['number']['hash']] = true;
+            if (! preg_match(config('hris_employee.shared_card'), $t)) {
+                $mine[mb_strtolower($t).'|'.$c['number']['hash']] = $t;
+            }
+        }
+        foreach ($this->candidates($id) as $other) {
+            foreach ($other['lists']['id_card'] as $c) {
+                $t = $mine[mb_strtolower($c['data']['tipe']).'|'.$c['number']['hash']] ?? null;
+                if ($t !== null) {
+                    $this->error('lists.id_card', "$t: this number is already used by another new employee.");
+                }
+            }
+        }
+    }
+
+    private function bankAndBpjs(array &$d, ?int $id): void
+    {
+        $b = &$d['bank'];
+        $account = $b['account'] ?? null;
+        if ($b['account_type'] === '' && ($account || $b['bank_code'] !== '')) {
+            $b['account_type'] = 'TAB';
+        }
+        if ($b['account_type'] === 'TAB') {
+            if (! $account) {
+                $this->error('bank.account', 'Fill the account number.');
+            }
+            if ($b['bank_code'] === '') {
+                $this->error('bank.bank_code', 'Choose the bank.');
+            }
+            $b['account_holder'] = $b['account_holder'] === '' ? $d['profile']['full_name'] : $b['account_holder'];
+            foreach ($account ? $this->candidates($id) : [] as $other) {
+                if ($other['bank']['bank_code'] === $b['bank_code'] && ($other['bank']['account']['hash'] ?? null) === $account['hash']) {
+                    $this->error('bank.account', 'This account is already used by another new employee.');
+                    break;
+                }
+            }
+        }
+        $h = &$d['bpjs_health'];
+        $h['is_member'] = $h['is_member'] === '' ? 'Yes' : $h['is_member'];
+        if ($h['is_member'] === 'No') {
+            if ($h['reason_code'] === '') {
+                $this->error('bpjs_health.reason_code', 'Choose why the employee is not registered.');
+            }
+            if (! empty($h['member_no']) || $h['registration_code'] !== '' || $h['effective_from'] !== '') {
+                $this->error('bpjs_health.member_no', 'Leave the registration, number and date empty for an employee who is not registered.');
+            }
+        } elseif ($h['reason_code'] !== '') {
+            $this->error('bpjs_health.reason_code', 'Only for an employee who is not registered.');
+        }
+    }
+
+    /** Why this employee ID cannot be used, or null. The answer does not say who uses it. */
+    private function taken(string $no, ?int $id): ?string
+    {
+        if ($this->db()->table('employees')->where('employee_no', $no)->lockForUpdate()->exists()) {
+            return 'This employee ID is already used.';
+        }
+
+        return $this->db()->table('transactions')->where('type', config('hris_new_employee.type'))->where('number', $no)->when($id, fn ($q) => $q->where('id', '<>', $id))
+            ->lockForUpdate()->exists() ? 'This employee ID is already reserved by another new employee.' : null;
+    }
+
+    /** The other new employees that are not posted or canceled. @return iterable<array> */
+    private function candidates(?int $id): iterable
+    {
+        foreach ($this->db()->table('transactions')->where('type', config('hris_new_employee.type'))->whereIn('status', ['Open', 'Approved'])->where('is_historical', false)
+            ->when($id, fn ($q) => $q->where('id', '<>', $id))->get(['data']) as $t) {
+            yield json_decode($t->data, true);
+        }
+    }
+
+    private function part(string $part, array $fields, mixed $in, array $old): array
+    {
+        $out = $this->fields($part, $fields, $in, array_filter($old, fn ($v) => ! is_array($v)) + array_map(fn ($v) => 'kept', array_filter($old, 'is_array')));
+        foreach (config('hris_new_employee.secrets') as $path => $purpose) {
+            [$p, $k] = explode('.', $path);
+            if ($p !== $part) {
+                continue;
+            }
+            $out[$k] = array_key_exists($k, $out) ? $this->sealed($purpose, $out[$k]) : ($old[$k] ?? null);
+        }
+
+        return $out;
+    }
+
+    private function lists(mixed $in, array $old): array
+    {
+        $out = array_fill_keys(self::LISTS, []);
+        if (! is_array($in)) {
+            $this->error('lists', 'This value is not allowed.');
+
+            return $out;
+        }
+        $this->known($in, self::LISTS, 'lists.');
+        foreach (self::LISTS as $list) {
+            $rows = $in[$list] ?? [];
+            if (! is_array($rows) || ! array_is_list($rows) || count($rows) > 50) {
+                $this->error("lists.$list", 'Use a list of at most 50 rows.');
+
+                continue;
+            }
+            $s = config("hris_employee.sections.$list");
+            $saved = array_column($old[$list] ?? [], null, 'key');
+            $next = max([0, ...array_keys($saved)]);
+            $used = [];
+            foreach ($rows as $i => $row) {
+                $key = is_array($row) ? ($row['key'] ?? null) : null;
+                $was = is_int($key) ? $saved[$key] ?? null : null;
+                if (! is_array($row) || ($key !== null && (! $was || isset($used[$key])))) {
+                    $this->error("lists.$list.$i", 'This row is not known. Reload the page and try again.');
+
+                    continue;
+                }
+                unset($row['key']);
+                $key ??= ++$next;
+                $used[$key] = true;
+                if ($list === 'education') {
+                    $row += ['tipe' => 'Formal'];
+                }
+                $no = $s['number'] ?? null;
+                $data = $this->fields("lists.$list.$i", $s['fields'], $row, ($was['data'] ?? []) + ($no && ! empty($was['number']) ? [$no => 'kept'] : []));
+                $item = ['key' => $key, 'data' => $data];
+                if ($no) {
+                    $item['number'] = array_key_exists($no, $data) ? $this->sealed('employee:'.$list, $data[$no]) : ($was['number'] ?? null);
+                    unset($item['data'][$no]);
+                }
+                if (! $this->errors) {
+                    // the same checks as in Personal Data Center, such as a card of another employee
+                    try {
+                        $this->details->columns(0, null, $list, $item['data'], [], $this->number('number', $item['number'] ?? null));
+                    } catch (ValidationException $e) {
+                        foreach ($e->errors() as $k => $m) {
+                            $this->error("lists.$list.$i.$k", $m[0]);
+                        }
+                    }
+                }
+                $out[$list][] = $item;
+            }
+        }
+
+        return $out;
+    }
+
+    private function fields(string $path, array $fields, mixed $in, array $old): array
+    {
+        if (! is_array($in)) {
+            $this->error($path, 'This value is not allowed.');
+
+            return array_fill_keys(array_keys($fields), '');
+        }
+        try {
+            return $this->rules->check($fields, $in, $old);
+        } catch (ValidationException $e) {
+            foreach ($e->errors() as $k => $m) {
+                $this->error("$path.$k", $m[0]);
+            }
+
+            return array_fill_keys(array_keys($fields), '');
+        }
+    }
+
+    private function known(array $in, array $names, string $path): void
+    {
+        foreach (array_diff(array_keys($in), $names) as $k) {
+            $this->error($path.mb_substr((string) $k, 0, 50), 'This field is not known.');
+        }
+    }
+
+    private function error(string $path, string $message): void
+    {
+        $this->errors[$path] ??= [$message];
+    }
+
+    private function stop(): void
+    {
+        if ($this->errors) {
+            throw ValidationException::withMessages($this->errors);
+        }
+    }
+
+    /** @return ?array{encrypted:string, hash:string, last4:?string} */
+    private function sealed(string $purpose, string $value): ?array
+    {
+        $s = $this->details->sealed('n', $purpose, $value);
+
+        return $s['n_encrypted'] === null ? null : ['encrypted' => $s['n_encrypted'], 'hash' => $s['n_hash'], 'last4' => $s['n_last4']];
+    }
+
+    private function number(string $column, ?array $sealed): array
+    {
+        return [$column.'_encrypted' => $sealed['encrypted'] ?? null, $column.'_hash' => $sealed['hash'] ?? null, $column.'_last4' => $sealed['last4'] ?? null];
+    }
+
+    private function shown(?array $sealed, string $purpose): ?string
+    {
+        if (! request()->isMethod('GET')) {
+            return SensitiveData::mask($sealed['last4'] ?? null, $sealed !== null);
+        }
+
+        return $sealed ? app(SensitiveData::class)->open($purpose, $sealed['encrypted'] ?? null) : null;
+    }
+
+    private function master(string $collection, string $key, ?string $column = null): mixed
+    {
+        $m = $this->db()->table('master_records')->where('collection', $collection)->where('record_key', $key)->first(['name', 'data']);
+
+        return $column !== null ? $m?->{$column} : ($m ? (json_decode($m->data, true) ?: []) : null);
+    }
+
+    private function masters(string $collection, callable $where, bool $byKey = false): array
+    {
+        $out = [];
+        foreach ($this->db()->table('master_records')->where('collection', $collection)->where('status', 'Active')->orderBy('id')->get(['record_key', 'data']) as $m) {
+            $data = json_decode($m->data, true) ?: [];
+            if ($where($data)) {
+                $byKey ? $out[$m->record_key] = $data : $out[] = $data;
+            }
+        }
+
+        return $out;
+    }
+
+    private function firstActive(string $collection): ?string
+    {
+        return $this->db()->table('master_records')->where('collection', $collection)->where('status', 'Active')->orderBy('id')->value('record_key');
+    }
+
+    private function db()
+    {
+        return DB::connection('hris');
+    }
+}

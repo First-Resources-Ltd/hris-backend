@@ -1,0 +1,401 @@
+<?php
+
+namespace App\Http\Controllers\Hris;
+
+use App\Services\Hris\AccessService;
+use App\Services\Hris\AuditService;
+use App\Services\Hris\EmployeeScope;
+use App\Services\Hris\Payroll\FinalTaxService;
+use App\Services\Hris\Payroll\PayrollService;
+use App\Services\Hris\Payroll\Q;
+use App\Services\Hris\SalaryVault;
+use App\Services\Hris\SchemaService;
+use App\Services\Hris\SensitiveData;
+use App\Services\Hris\SessionService;
+use Illuminate\Http\Request;
+
+/** Monthly Salary, THR and PPh21 Final. The services check the status and the data scope; amounts are never in the audit. */
+class PayrollController extends HrisController
+{
+    private const MENU = ['Salary' => '/payroll_process', 'THR' => '/bonus_thr'];
+
+    private const FINAL = '/pph_correction';
+
+    /** action => button */
+    private const ACTIONS = ['post' => 'Post', 'unpost' => 'Unpost', 'ungenerate' => 'Unpost', 'transfer' => 'Post', 'cancel-transfer' => 'Unpost', 'pay' => 'Post', 'cancel-payment' => 'Unpost'];
+
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope,
+        private SchemaService $schema, private PayrollService $payroll, private FinalTaxService $final, private SalaryVault $vault, private SensitiveData $sensitive)
+    {
+        parent::__construct($sessions, $audit, $access);
+    }
+
+    /**
+     * The employees of a month that are not calculated yet (the Generate tab): in the data scope, eligible for the month by
+     * the payroll rules (join, cut-off and resign dates), without a result in the run of that month.
+     */
+    /**
+     * The check of the payroll rules for one month (the menu "Performance Allowance, Prorate & Leave Travel Check"):
+     * per calculated employee the share of the month, the part carried from the month before, the TP / IK rate,
+     * the warning-letter deduction and the amounts that were paid.
+     */
+    public function ruleCheck(Request $request)
+    {
+        $v = $request->validate(['period' => ['required', 'date_format:Y-m']]);
+        $this->may($request, 'Salary');
+        $run = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $v['period'])->first();
+        if (! $run) {
+            return $this->ok(['run' => null, 'rows' => []]);
+        }
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load(null, substr($v['period'], 0, 4));
+        $rules = $data->rules;
+        $out = [];
+        foreach ($this->visible($request, $run)->orderBy('e.employee_no')->get(['payroll_results.*', 'e.employee_no', 'e.full_name', 'e.join_date as e_join', 'e.resign_date as e_resign']) as $r) {
+            $t = $this->payroll->totals($r);
+            $paid = [];
+            foreach ($t['comp'] ?? [] as $x) {
+                $code = (string) ($x[2] ?? $x[0]);
+                $paid[$code] = Q::add($paid[$code] ?? 0, $x[1]);
+            }
+            $pr = $t['pr'] ?? [];
+            try {
+                $e = $data->employee((int) $r->employee_id, $v['period']);
+                $tpRate = Q::text($data->allowanceRate($e, $v['period'], 'tp'));
+                $ikRate = Q::text($data->allowanceRate($e, $v['period'], 'ik'));
+                $warn = Q::text($rules->warning($data->warnings((int) $r->employee_id), $v['period']));
+            } catch (\Throwable) {
+                $tpRate = $ikRate = $warn = null;
+            }
+            $out[] = ['employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'join_date' => $r->e_join, 'resign_date' => $r->e_resign, 'status' => $r->status,
+                'share' => Q::text(Q::n($pr['now'] ?? 1)), 'carry' => Q::text(Q::n($pr['carry'] ?? 0)), 'deferred' => (bool) ($pr['deferred'] ?? false),
+                'tp_rate' => $tpRate, 'ik_rate' => $ikRate, 'warning' => $warn,
+                'tp' => Q::text($paid[$rules->tp] ?? 0), 'ik' => Q::text($paid[$rules->ik] ?? 0), 'bpc' => Q::text($paid[$rules->policy['bpc_code'] ?? 'I15'] ?? 0)];
+        }
+
+        return $this->ok(['run' => ['id' => $run->id, 'code' => $run->code, 'status' => $run->status], 'rows' => $out]);
+    }
+
+    /**
+     * The monthly amounts by code of the items by criteria for one employee's current job at a date, for the
+     * Individual Salary Changes form (the amounts of Salary by Criteria are encrypted, so the page cannot work
+     * them out itself; the user, 03-12-2026). Only for who may open that form and sees the employee.
+     */
+    public function criteria(Request $request)
+    {
+        $v = $request->validate(['employee_no' => ['required', 'string', 'max:30'], 'date' => ['required', 'date_format:Y-m-d'], 'template' => ['nullable', 'string', 'max:30']]);
+        $name = '/trn_personal_salary';
+        $menus = $this->schema->transaction($name)['menus'] ?? $this->schema->menus($name);
+        $this->allow($request, $name, $menus['open']);
+        $id = $this->scope->employees($this->user($request))->where('employees.employee_no', $v['employee_no'])->value('employees.id')
+            ?? throw new HrisStop(404, 'NOT_FOUND', 'The employee is not found.');
+        $p = substr($v['date'], 0, 7);
+        $before = date('Y-m', strtotime($p.'-01 -1 month'));
+        // the job before the change (end of the month before) and from the effective date: a posted PCN counts by its
+        // effective date, a PCN still In Progress or Approved up to that date gives the new job too (the user, 03-12-2026:
+        // the current salary must read the old golongan and the new salary the new one)
+        $old = $this->criteriaAt($id, $before, null, (string) ($v['template'] ?? ''));
+        $pending = $this->db()->table('transactions')->where('employee_id', $id)->where('type', '/employee_movement')->whereIn('status', ['Open', 'Approved'])
+            ->where('effective_date', '<=', $v['date'])->orderByDesc('effective_date')->orderByDesc('id')->value('data');
+        $new = $this->criteriaAt($id, $p, $pending ? json_decode((string) $pending, true) : null, (string) ($v['template'] ?? ''));
+
+        return $this->ok(['items' => (object) $old, 'new' => (object) $new]);
+    }
+
+    /** The items by criteria of the job of employee $id at the end of month $p, with the proposed job of a PCN not posted yet. */
+    private function criteriaAt(int $id, string $p, ?array $pcn, string $template): array
+    {
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load([$id], substr($p, 0, 4));
+        $e = $data->employee($id, $p);
+        $job = ['company' => $e['company'], 'location' => $e['location'], 'payroll_location' => $e['payroll_location'] ?? '', 'department' => $e['department'], 'title' => $e['title'], 'level' => $e['level'], 'type' => $e['type']];
+        foreach (['company' => 'after_company', 'location' => 'after_location', 'payroll_location' => 'after_payroll_location', 'department' => 'after_department', 'title' => 'after', 'level' => 'after_level', 'type' => 'after_type'] as $k => $f) {
+            if (is_array($pcn) && is_string($pcn[$f] ?? null) && $pcn[$f] !== '') {
+                $job[$k] = $pcn[$f];
+            }
+        }
+        $items = array_values(array_filter(array_map('trim', explode(',', (string) ($data->master('/template_gaji', $template)['tpl_items'] ?? '')))));
+        $out = [];
+        foreach ((new \App\Services\Hris\Payroll\Engine($data))->criteriaOfJob(array_map(fn ($x) => (string) $x, $job), $items, $p) as $code => $amount) {
+            $out[$code] = Q::text($amount);
+        }
+
+        return $out;
+    }
+
+    public function candidates(Request $request)
+    {
+        $v = $request->validate(['period' => ['required', 'date_format:Y-m']]);
+        $this->may($request, 'Salary');
+        $data = app(\App\Services\Hris\Payroll\PayrollData::class)->load([], substr($v['period'], 0, 4));
+        $run = $this->db()->table('payroll_runs')->where('type', 'Salary')->where('period', $v['period'])->first(['id']);
+        $done = $run ? $this->payroll->results($run)->pluck('employee_id')->flip()->all() : [];
+        $out = [];
+        foreach ($this->scope->employees($this->user($request))->orderBy('employees.employee_no')->get(['employees.id', 'employees.employee_no', 'employees.full_name', 'employees.company_code',
+            'employees.department_code', 'employees.job_title_code', 'employees.job_level_code', 'employees.physical_location_code', 'employees.join_date', 'employees.resign_date', 'employees.employment_status']) as $e) {
+            if (isset($done[$e->id])) {
+                continue;
+            }
+            if ($data->rules->eligible(['join' => $e->join_date, 'resign' => $e->resign_date, 'active' => $e->employment_status === 'Active'], $v['period'])) {
+                $out[] = ['employee_id' => $e->id, 'employee_no' => $e->employee_no, 'full_name' => $e->full_name, 'company_code' => $e->company_code, 'department_code' => $e->department_code,
+                    'job_title_code' => $e->job_title_code, 'job_level_code' => $e->job_level_code, 'location_code' => $e->physical_location_code, 'join_date' => $e->join_date, 'resign_date' => $e->resign_date];
+            }
+        }
+
+        return $this->ok($out);
+    }
+
+    public function index(Request $request)
+    {
+        $v = $request->validate(['type' => ['required', 'in:Salary,THR']]);
+        $this->may($request, $v['type']);
+        $runs = $this->db()->table('payroll_runs')->where('type', $v['type'])->orderByDesc('period')->orderBy('code')->get($this->columns())
+            ->map(fn ($r) => $this->payroll->withStatus($r));
+        $count = $this->db()->table('payroll_results as r')->whereIn('r.run_id', $runs->pluck('id'))->where('r.status', '<>', 'Replaced')
+            ->whereIn('r.employee_id', $this->scope->employees($this->user($request))->select('employees.id'))
+            ->groupBy('r.run_id')->selectRaw("r.run_id, COUNT(*) n, SUM(r.status = 'Posted') posted")->get()->keyBy('run_id');
+
+        return $this->ok($runs->map(fn ($r) => (array) $r + ['employees' => (int) ($count[$r->id]->n ?? 0), 'posted' => (int) ($count[$r->id]->posted ?? 0)]));
+    }
+
+    public function results(Request $request, string $id)
+    {
+        $v = $request->validate(['search' => ['nullable', 'string', 'max:100'], 'status' => ['nullable', 'in:Processed,Posted'],
+            'page' => ['nullable', 'integer', 'between:1,100000'], 'limit' => ['nullable', 'integer', 'between:1,500']]);
+        $run = $this->payroll->get((int) $id);
+        $this->may($request, $run->type);
+        $q = $this->visible($request, $run)->when($v['status'] ?? null, fn ($q, $x) => $q->where('payroll_results.status', $x));
+        if (($v['search'] ?? '') !== '') {
+            $like = '%'.addcslashes($v['search'], '%_\\').'%';
+            $q->where(fn ($w) => $w->where('e.employee_no', 'like', $like)->orWhere('e.full_name', 'like', $like));
+        }
+        $limit = (int) ($v['limit'] ?? 50);
+        $total = (clone $q)->count('payroll_results.id');
+        $rows = $q->orderBy('e.full_name')->orderBy('payroll_results.id')->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)
+            ->get(['payroll_results.*', 'e.employee_no', 'e.full_name', 'e.join_date as e_join', 'e.resign_date as e_resign', 'e.department_code as e_department', 'e.job_title_code as e_title', 'e.job_level_code as e_level', 'e.physical_location_code as e_location']);
+
+        return $this->ok(['run' => (array) $this->db()->table('payroll_runs')->where('id', $run->id)->first($this->columns()), 'total' => $total,
+            'rows' => $rows->map(fn ($r) => $this->row($run, $r))]);
+    }
+
+    public function show(Request $request, string $id, string $result)
+    {
+        $run = $this->payroll->get((int) $id);
+        $this->may($request, $run->type);
+        $r = $this->visible($request, $run)->where('payroll_results.id', (int) $result)->first(['payroll_results.*', 'e.employee_no', 'e.full_name'])
+            ?? throw new HrisStop(404, 'NOT_FOUND', 'This result is not found.');
+        $totals = $this->payroll->totals($r);
+
+        return $this->ok($this->row($run, $r) + ['totals' => array_diff_key($totals, ['row' => 1]),
+            'slip' => array_map(fn ($x) => ['item' => $x[0], 'kind' => $x[1], 'amount' => $x[2]], PayrollService::slip($run->type, $totals))]);
+    }
+
+    public function generate(Request $request)
+    {
+        $v = $request->validate([
+            'type' => ['required', 'in:Salary,THR'],
+            'code' => ['required_if:type,THR', 'nullable', 'string', 'max:50'],
+            'period' => ['required', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/'],
+            'companies' => ['required', 'array', 'min:1', 'max:200'],
+            'companies.*' => ['string', 'max:50'],
+            'employees' => ['nullable', 'array', 'min:1', 'max:10000'],
+            'employees.*' => ['string', 'max:30'],
+            'after' => ['nullable', 'integer', 'min:0'],
+            'limit' => ['nullable', 'integer', 'between:1,1000'],
+            'cutoff' => ['nullable', 'date_format:Y-m-d'],
+            'service_by' => ['nullable', 'in:Month,Date'],
+            'prop_days' => ['nullable', 'integer', 'between:1,400'],
+            'pph' => ['nullable', 'boolean'],
+            // THR Process Entry as Blue (the user, 06-12-2026): Payment Cash or Monthly, the percentage of a first payment, THR Lalu, the loan
+            'payment' => ['nullable', 'in:Cash,Monthly'],
+            'pay_pct' => ['nullable', 'integer', 'between:1,100'],
+            'thr_lalu' => ['nullable', 'boolean'],
+            'loan_by' => ['nullable', 'in:Schedule,Percent'],
+            'loan_pct' => ['nullable', 'integer', 'between:1,100'],
+            'loan_seq' => ['nullable', 'in:Same,Next'],
+        ]);
+        $this->may($request, $v['type'], 'Add');
+        $me = $this->user($request);
+        $code = $v['type'] === 'THR' ? $v['code'] : '';
+
+        return $this->ok($this->fresh(function () use ($v, $me, $code) {
+            [$run, $n, $next] = $this->payroll->generate($me, $v['type'], $code, $v['period'], $v['companies'], $v['employees'] ?? null, (int) ($v['after'] ?? 0), $v['limit'] ?? null, $v['type'] === 'THR' ? ($v['cutoff'] ?? null) : null,
+                $v['type'] === 'THR' && isset($v['service_by']) ? ['by' => $v['service_by'], 'days' => (int) ($v['prop_days'] ?? 365), 'pph' => (bool) ($v['pph'] ?? true),
+                    'pay' => $v['payment'] ?? 'Cash', 'pct' => (int) ($v['pay_pct'] ?? 100), 'lalu' => (bool) ($v['thr_lalu'] ?? false),
+                    'loan' => isset($v['loan_by']) ? ['by' => $v['loan_by'], 'pct' => (int) ($v['loan_pct'] ?? 100), 'seq' => $v['loan_seq'] ?? 'Same'] : []] : []);
+            $this->log($me, 'Generate', $run, "$n employee(s)".($next === null ? '' : ' (part)'));
+
+            // next: give it as after for the next part; null when everyone is done
+            return ['id' => $run->id, 'version' => $run->version, 'status' => $run->status, 'employees' => $n, 'next' => $next, 'errors' => $this->payroll->errors];
+        }));
+    }
+
+    public function action(Request $request, string $id, string $action)
+    {
+        $dated = in_array($action, ['transfer', 'pay'], true);
+        $v = $request->validate([
+            'version' => ['required', 'integer', 'min:1'],
+            'employees' => ['nullable', 'array', 'min:1', 'max:'.($part = (int) config('hris.payroll_part'))],
+            'employees.*' => ['integer', 'min:1'],
+            'date' => [$dated ? 'required' : 'nullable', 'date_format:Y-m-d'],
+            'part' => ['nullable', 'in:Upah,Non Upah'],
+        ]);
+        $run = $this->payroll->get((int) $id);
+        $this->may($request, $run->type, self::ACTIONS[$action]);
+        $me = $this->user($request);
+        // Post, Unpost and Ungenerate calculate or change every employee in one request: a large payroll goes in parts, as the
+        // screen sends it, so one request stays far below the time limit (load test 03-12-2026)
+        if (! $dated && ! str_starts_with($action, 'cancel') && ! isset($v['employees'])
+            && $this->db()->table('payroll_results')->where('run_id', $run->id)->whereIn('status', ['Processed', 'Posted'])->count() > $part) {
+            throw new HrisStop(422, 'IN_PARTS', 'This payroll has more than '.number_format($part).' employees: send them in parts of at most '.number_format($part).'.');
+        }
+
+        return $this->ok($this->fresh(function () use ($run, $action, $v, $me) {
+            $run->version = (int) $v['version'];
+            $who = $v['employees'] ?? null;
+            $part = $v['part'] ?? null;
+            $n = match ($action) {
+                'post' => $this->payroll->post($me, $run, $who),
+                'unpost' => $this->payroll->unpost($me, $run, $who),
+                'ungenerate' => $this->payroll->ungenerate($me, $run, $who),
+                'transfer' => $this->payroll->transfer($me, $run, $v['date'], $part),
+                'cancel-transfer' => $this->payroll->cancelTransfer($me, $run, $part),
+                'pay' => $this->payroll->pay($me, $run, $v['date'], $part),
+                'cancel-payment' => $this->payroll->cancelPayment($me, $run, $part),
+            };
+            $after = $this->payroll->get($run->id);
+            $this->log($me, ucwords($action, '-'), $after, "$n employee(s)".(in_array($action, ['transfer', 'cancel-transfer', 'pay', 'cancel-payment'], true) && $run->type !== 'THR' ? ', '.$this->payroll->part($run, $part) : ''));
+
+            return ['id' => $after->id, 'version' => $after->version, 'status' => $after->status, 'employees' => $n];
+        }));
+    }
+
+    /** The bank file after the payment, with the accounts that were used. It is written in the audit. */
+    public function bankFile(Request $request, string $id)
+    {
+        $run = $this->payroll->get((int) $id);
+        $this->may($request, $run->type, 'Export');
+        $me = $this->user($request);
+
+        $part = $this->payroll->part($run, $request->query('part'));
+
+        return $this->ok($this->fresh(function () use ($request, $run, $me, $part) {
+            if ($part === 'Non Upah' ? $run->nu_payment_date === null : $run->status !== 'Paid') {
+                throw new HrisStop(409, 'STATUS', 'Confirm the payment first. The bank file is made after the payment.');
+            }
+            $banks = $this->db()->table('master_records')->where('collection', '/bank')->pluck('name', 'record_key');
+            $rows = $this->db()->table('payroll_payments as p')->join('payroll_results as r', 'r.id', '=', 'p.result_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
+                ->where('p.run_id', $run->id)->where('p.status', 'Paid')->whereIn('p.part', $part === 'Non Upah' ? ['Non Upah'] : ['Upah', 'All'])->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))
+                ->orderBy('e.employee_no')->get(['p.*', 'r.employee_id', 'e.employee_no', 'e.full_name', 'e.join_date', 'r.company_code', 'r.department_code', 'r.job_title_code',
+                    'r.job_level_code', 'r.physical_location_code', 'r.payroll_location_code', 'e.company_code as e_company', 'e.department_code as e_department', 'e.job_title_code as e_title',
+                    'e.job_level_code as e_level', 'e.physical_location_code as e_location']);
+            // for the Salary Payment report: the account type, the salary decision in force and who confirmed the payment
+            $ids = $rows->pluck('employee_id')->unique()->values()->all();
+            $end = date('Y-m-t', strtotime($run->period.'-01'));
+            $types = $this->db()->table('employee_bank_accounts')->whereIn('employee_id', $ids)->whereNotNull('account_hash')->get(['employee_id', 'account_hash', 'account_type'])
+                ->mapWithKeys(fn ($a) => [$a->employee_id.'|'.$a->account_hash => $a->account_type]);
+            $decisions = $this->db()->table('transactions')->whereIn('type', ['/trn_personal_salary', config('hris_new_employee.type')])->where('status', 'Posted')
+                ->whereIn('employee_id', $ids)->where('effective_date', '<=', $end)->orderBy('effective_date')->orderBy('id')->get(['employee_id', 'number', 'effective_date', 'effective_to'])->keyBy('employee_id');
+            $template = $this->db()->table('employee_assignments')->where('type', 'SALARY_TEMPLATE')->where('is_active', true)->whereIn('employee_id', $ids)
+                ->where(fn ($q) => $q->whereNull('effective_from')->orWhere('effective_from', '<=', $end))->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $end))
+                ->orderBy('effective_from')->orderBy('id')->pluck('code', 'employee_id');
+            $users = $this->db()->table('users')->whereIn('id', $rows->pluck('updated_by')->filter()->unique())->pluck('name', 'id');
+            $rows = $rows->map(fn ($p) => ['employee_no' => $p->employee_no, 'full_name' => $p->full_name, 'method' => $p->method, 'bank_code' => $p->bank_code, 'bank' => $banks[$p->bank_code] ?? null,
+                'account' => $p->method === 'Transfer' ? $this->sensitive->open('employee:bank_account', $p->account_encrypted) : null, 'account_holder' => $p->account_holder,
+                'amount' => $this->vault->open(SalaryVault::purpose('payroll_payments.amount', $p->employee_id), $p->amount_encrypted),
+                'part' => $p->part, 'payment_date' => $p->payment_date, 'account_type' => $p->method === 'Cash' ? 'CASH' : ($types[$p->employee_id.'|'.$p->account_hash] ?? null),
+                // a result of before HRIS may not have the job; then the job of the employee is shown
+                'company_code' => $p->company_code ?: $p->e_company, 'department_code' => $p->department_code ?: $p->e_department, 'job_title_code' => $p->job_title_code ?: $p->e_title,
+                'job_level_code' => $p->job_level_code ?: $p->e_level, 'location_code' => $p->physical_location_code ?: $p->e_location, 'join_date' => $p->join_date, 'template' => $template[$p->employee_id] ?? null,
+                'decision_no' => $decisions[$p->employee_id]->number ?? null, 'decision_date' => $decisions[$p->employee_id]->effective_date ?? null,
+                'decision_end' => $decisions[$p->employee_id]->effective_to ?? null, 'updated_at' => $p->updated_at ?? $p->created_at, 'updated_by' => $users[$p->updated_by ?? 0] ?? null]);
+            $this->log($me, 'Export', $run, 'Bank file'.($part === 'All' ? '' : ' '.$part).', '.count($rows).' row(s)');
+
+            return $rows;
+        }));
+    }
+
+    public function finalCases(Request $request)
+    {
+        $this->allow($request, self::FINAL, $this->schema->menus(self::FINAL)['open']);
+
+        return $this->ok($this->final->cases($this->user($request)));
+    }
+
+    public function finalResults(Request $request)
+    {
+        $this->allow($request, self::FINAL, $this->schema->menus(self::FINAL)['open']);
+
+        return $this->ok($this->final->query($this->user($request))->where('r.status', 'Posted')->orderByDesc('p.period')->orderBy('e.employee_no')
+            ->get(['r.*', 'p.period', 'e.employee_no', 'e.full_name'])->map(fn ($r) => $this->finalView($r)));
+    }
+
+    public function finalProcess(Request $request)
+    {
+        $v = $request->validate(['terminations' => ['required', 'array', 'min:1', 'max:500'], 'terminations.*' => ['integer', 'min:1']]);
+        $this->allow($request, self::FINAL, $this->schema->menus(self::FINAL)['edit'], 'Post');
+        $me = $this->user($request);
+
+        return $this->ok($this->fresh(function () use ($v, $me) {
+            $done = $this->final->process($me, $v['terminations']);
+            foreach ($done as $d) {
+                $this->audit->add(['action' => 'Post', 'route' => self::FINAL, 'record' => $d['period'].' '.$d['employee_no'], 'detail' => 'PPh21 Final'], $me);
+            }
+
+            return $done;
+        }));
+    }
+
+    public function finalCancel(Request $request, string $result)
+    {
+        $v = $request->validate(['version' => ['required', 'integer', 'min:1']]);
+        $this->allow($request, self::FINAL, $this->schema->menus(self::FINAL)['edit'], 'Unpost');
+        $me = $this->user($request);
+
+        return $this->ok($this->fresh(function () use ($result, $v, $me) {
+            $r = $this->final->cancel($me, (int) $result, (int) $v['version']);
+            $this->audit->add(['action' => 'Unpost', 'route' => self::FINAL, 'record' => $r->period.' '.$r->employee_no, 'detail' => 'PPh21 Final canceled'], $me);
+
+            return ['id' => $r->id];
+        }));
+    }
+
+    private function finalView(object $r): array
+    {
+        return ['id' => $r->id, 'version' => $r->version, 'period' => $r->period, 'employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'company_code' => $r->company_code,
+            'posted_at' => $r->posted_at, 'outdated' => $this->final->outdated($r)] + array_diff_key($this->payroll->totals($r), ['source' => 1]);
+    }
+
+    private function may(Request $request, string $type, ?string $button = null): void
+    {
+        $this->allow($request, self::MENU[$type], $this->schema->menus(self::MENU[$type])[$button === null ? 'open' : 'edit'], $button);
+    }
+
+    private function visible(Request $request, object $run)
+    {
+        return $this->payroll->results($run)->join('employees as e', 'e.id', '=', 'payroll_results.employee_id')
+            ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'));
+    }
+
+    /** @return string[] */
+    private function columns(): array
+    {
+        return ['id', 'type', 'code', 'period', 'status', 'cutoff_date', 'transfer_date', 'payment_date', 'nu_transfer_date', 'nu_payment_date', 'engine_version', 'is_historical', 'version'];
+    }
+
+    private function row(object $run, object $r): array
+    {
+        $t = $this->payroll->totals($r);
+        $thr = $run->type === 'THR';
+
+        return ['id' => $r->id, 'employee_id' => $r->employee_id, 'employee_no' => $r->employee_no, 'full_name' => $r->full_name, 'status' => $r->status, 'revision' => $r->revision,
+            'company_code' => $r->company_code, 'department_code' => $r->department_code ?: ($r->e_department ?? null),
+            // the job of the result; a result of before HRIS has none, then the job of the employee (user, 03-12-2026)
+            'join_date' => $r->join_date ?? ($r->e_join ?? null), 'resign_date' => $r->resign_date ?? ($r->e_resign ?? null), 'job_title_code' => $r->job_title_code ?: ($r->e_title ?? null), 'job_level_code' => $r->job_level_code ?: ($r->e_level ?? null),
+            'location_code' => $r->physical_location_code ?: ($r->e_location ?? null), 'gross' => $thr ? $t['total'] : $t['gross'], 'tax' => ($t['dt'] ?? false) ? '0' : $t['pph'],
+            'net' => $thr ? Q::text(Q::sub($t['total'], $t['pph'])) : $t['thp']];
+    }
+
+    private function log(object $me, string $action, object $run, string $detail): void
+    {
+        $this->audit->add(['action' => $action, 'route' => self::MENU[$run->type], 'record' => trim($run->type.' '.$run->code).' '.$run->period, 'detail' => $detail], $me);
+    }
+}

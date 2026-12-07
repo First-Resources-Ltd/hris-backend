@@ -1,0 +1,312 @@
+{
+  "info": {
+    "name": "api-users-new - Report Builder access setup",
+    "description": "One-time setup of the report builder access keys in api-users-new (docs/api-endpoints.md there).\n\nCreates module `hris_web.report`, features `report_builder` (view/create/edit/delete) and `report_builder_sql` (create), adds the four report_builder actions to the role `HRIS Full Access`, and grants `report_builder_sql.create` directly to one user.\n\nVariables: `usersBaseUrl` (api-users-new base, same value as USERS_API_URL in api-hris), `adminToken` (remember_token from POST /api/login of an account holding access.admin.catalog.manage and access.admin.user_access.manage), `sqlUserNik` (who gets custom SQL).\n\nSafe to re-run: existing nodes are skipped, and the role / user grant lists are merged (both PUT endpoints REPLACE the whole list, so never send them by hand without the current ids). Run the requests in order.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "usersBaseUrl", "value": "https://users-api.example.invalid/api-users-new/public" },
+    { "key": "adminToken", "value": "" },
+    { "key": "sqlUserNik", "value": "" },
+    { "key": "roleName", "value": "HRIS Super Admin" },
+    { "key": "appId", "value": "" },
+    { "key": "moduleId", "value": "" },
+    { "key": "featureId", "value": "" },
+    { "key": "sqlFeatureId", "value": "" },
+    { "key": "actionIds", "value": "{}" },
+    { "key": "sqlActionId", "value": "" },
+    { "key": "roleId", "value": "" },
+    { "key": "roleActionIds", "value": "[]" },
+    { "key": "userActionIds", "value": "[]" },
+    { "key": "userRoleIds", "value": "[]" }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('not 401/403 (adminToken must hold catalog.manage and user_access.manage)', () => pm.expect([401, 403]).to.not.include(pm.response.code));"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Read catalog (finds existing ids)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const json = pm.response.json();",
+        "pm.test('200', () => pm.response.to.have.status(200));",
+        "const app = json.data.find(a => a.kode === 'hris_web');",
+        "pm.test('application hris_web exists', () => pm.expect(app).to.be.an('object'));",
+        "pm.collectionVariables.set('appId', app.id);",
+        "const mod = (app.modules || []).find(m => m.kode === 'report');",
+        "pm.collectionVariables.set('moduleId', mod ? mod.id : '');",
+        "const feat = mod && (mod.features || []).find(f => f.kode === 'report_builder');",
+        "const sqlFeat = mod && (mod.features || []).find(f => f.kode === 'report_builder_sql');",
+        "pm.collectionVariables.set('featureId', feat ? feat.id : '');",
+        "pm.collectionVariables.set('sqlFeatureId', sqlFeat ? sqlFeat.id : '');",
+        "const ids = {};",
+        "(feat ? feat.actions : []).forEach(a => { ids[a.kode] = a.id; });",
+        "pm.collectionVariables.set('actionIds', JSON.stringify(ids));",
+        "const sqlAction = sqlFeat && sqlFeat.actions.find(a => a.kode === 'create');",
+        "pm.collectionVariables.set('sqlActionId', sqlAction ? sqlAction.id : '');",
+        "console.log('existing:', { module: !!mod, feature: !!feat, sqlFeature: !!sqlFeat, actions: ids, sqlAction: !!sqlAction });"
+      ] } }],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": { "raw": "{{usersBaseUrl}}/api/access/catalog", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "catalog"] }
+      }
+    },
+    {
+      "name": "2. Create module hris_web.report",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (pm.collectionVariables.get('moduleId')) { console.log('module exists, skipped'); pm.execution.skipRequest(); }"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('created', () => pm.response.to.have.status(200));",
+          "pm.collectionVariables.set('moduleId', pm.response.json().data.id);"
+        ] } }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"kode\": \"report\",\n    \"nama\": \"Report\",\n    \"application_id\": {{appId}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/modules", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "modules"] }
+      }
+    },
+    {
+      "name": "3. Create feature report_builder",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (pm.collectionVariables.get('featureId')) { console.log('feature exists, skipped'); pm.execution.skipRequest(); }"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('created', () => pm.response.to.have.status(200));",
+          "pm.collectionVariables.set('featureId', pm.response.json().data.id);"
+        ] } }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"kode\": \"report_builder\",\n    \"nama\": \"Report Builder\",\n    \"module_id\": {{moduleId}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/features", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "features"] }
+      }
+    },
+    {
+      "name": "4a. Create action view",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (JSON.parse(pm.collectionVariables.get('actionIds')).view) { console.log('view exists, skipped'); pm.execution.skipRequest(); }"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('created', () => pm.response.to.have.status(200));",
+          "const ids = JSON.parse(pm.collectionVariables.get('actionIds')); ids.view = pm.response.json().data.id;",
+          "pm.collectionVariables.set('actionIds', JSON.stringify(ids));"
+        ] } }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"kode\": \"view\",\n    \"nama\": \"View\",\n    \"feature_id\": {{featureId}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/actions", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "actions"] }
+      }
+    },
+    {
+      "name": "4b. Create action create",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (JSON.parse(pm.collectionVariables.get('actionIds')).create) { console.log('create exists, skipped'); pm.execution.skipRequest(); }"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('created', () => pm.response.to.have.status(200));",
+          "const ids = JSON.parse(pm.collectionVariables.get('actionIds')); ids.create = pm.response.json().data.id;",
+          "pm.collectionVariables.set('actionIds', JSON.stringify(ids));"
+        ] } }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"kode\": \"create\",\n    \"nama\": \"Create\",\n    \"feature_id\": {{featureId}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/actions", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "actions"] }
+      }
+    },
+    {
+      "name": "4c. Create action edit",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (JSON.parse(pm.collectionVariables.get('actionIds')).edit) { console.log('edit exists, skipped'); pm.execution.skipRequest(); }"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('created', () => pm.response.to.have.status(200));",
+          "const ids = JSON.parse(pm.collectionVariables.get('actionIds')); ids.edit = pm.response.json().data.id;",
+          "pm.collectionVariables.set('actionIds', JSON.stringify(ids));"
+        ] } }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"kode\": \"edit\",\n    \"nama\": \"Edit\",\n    \"feature_id\": {{featureId}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/actions", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "actions"] }
+      }
+    },
+    {
+      "name": "4d. Create action delete",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (JSON.parse(pm.collectionVariables.get('actionIds')).delete) { console.log('delete exists, skipped'); pm.execution.skipRequest(); }"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('created', () => pm.response.to.have.status(200));",
+          "const ids = JSON.parse(pm.collectionVariables.get('actionIds')); ids.delete = pm.response.json().data.id;",
+          "pm.collectionVariables.set('actionIds', JSON.stringify(ids));"
+        ] } }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"kode\": \"delete\",\n    \"nama\": \"Delete\",\n    \"feature_id\": {{featureId}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/actions", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "actions"] }
+      }
+    },
+    {
+      "name": "5. Create feature report_builder_sql",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (pm.collectionVariables.get('sqlFeatureId')) { console.log('sql feature exists, skipped'); pm.execution.skipRequest(); }"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('created', () => pm.response.to.have.status(200));",
+          "pm.collectionVariables.set('sqlFeatureId', pm.response.json().data.id);"
+        ] } }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"kode\": \"report_builder_sql\",\n    \"nama\": \"Report Builder Custom SQL\",\n    \"module_id\": {{moduleId}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/features", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "features"] }
+      }
+    },
+    {
+      "name": "6. Create action report_builder_sql.create",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (pm.collectionVariables.get('sqlActionId')) { console.log('sql action exists, skipped'); pm.execution.skipRequest(); }"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('created', () => pm.response.to.have.status(200));",
+          "pm.collectionVariables.set('sqlActionId', pm.response.json().data.id);"
+        ] } }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"kode\": \"create\",\n    \"nama\": \"Create / run custom SQL\",\n    \"feature_id\": {{sqlFeatureId}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/actions", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "actions"] }
+      }
+    },
+    {
+      "name": "7. Find role HRIS Full Access",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const role = pm.response.json().data.find(r => r.nama === pm.collectionVariables.get('roleName'));",
+        "pm.test('role found', () => pm.expect(role).to.be.an('object'));",
+        "pm.collectionVariables.set('roleId', role.id);"
+      ] } }],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": { "raw": "{{usersBaseUrl}}/api/access/roles", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "roles"] }
+      }
+    },
+    {
+      "name": "8. Read role actions (merge list for step 9)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const current = pm.response.json().data.actions.map(a => a.id);",
+        "const added = Object.values(JSON.parse(pm.collectionVariables.get('actionIds')));",
+        "pm.test('4 report_builder action ids known', () => pm.expect(added.length).to.eql(4));",
+        "const sqlId = Number(pm.collectionVariables.get('sqlActionId'));",
+        "// The custom-SQL action is never added to the role.",
+        "const merged = [...new Set([...current, ...added])].filter(id => id !== sqlId);",
+        "pm.collectionVariables.set('roleActionIds', JSON.stringify(merged));",
+        "console.log('role actions:', current.length, '->', merged.length);"
+      ] } }],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": { "raw": "{{usersBaseUrl}}/api/access/roles/{{roleId}}", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "roles", "{{roleId}}"] }
+      }
+    },
+    {
+      "name": "9. Add report_builder actions to HRIS Full Access (replaces list with the merged one)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('200', () => pm.response.to.have.status(200));"
+      ] } }],
+      "request": {
+        "method": "PUT",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"action_ids\": {{roleActionIds}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/roles/{{roleId}}/actions", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "roles", "{{roleId}}", "actions"] }
+      }
+    },
+    {
+      "name": "10. Read the SQL user's grants (merge list for step 11)",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (!pm.collectionVariables.get('sqlUserNik')) { console.log('sqlUserNik empty, steps 10-12 skipped'); pm.execution.skipRequest(); }"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "const data = pm.response.json().data;",
+          "const sqlId = Number(pm.collectionVariables.get('sqlActionId'));",
+          "pm.collectionVariables.set('userActionIds', JSON.stringify([...new Set([...data.actions.map(a => a.id), sqlId])]));",
+          "pm.collectionVariables.set('userRoleIds', JSON.stringify(data.roles.map(r => r.id)));"
+        ] } }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": { "raw": "{{usersBaseUrl}}/api/access/users/{{sqlUserNik}}/grants", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "users", "{{sqlUserNik}}", "grants"] }
+      }
+    },
+    {
+      "name": "11. Grant report_builder_sql.create to the user (replaces lists with the merged ones)",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (!pm.collectionVariables.get('sqlUserNik')) pm.execution.skipRequest();"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('200', () => pm.response.to.have.status(200));"
+        ] } }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n    \"action_ids\": {{userActionIds}},\n    \"role_ids\": {{userRoleIds}}\n}", "options": { "raw": { "language": "json" } } },
+        "url": { "raw": "{{usersBaseUrl}}/api/access/users/{{sqlUserNik}}/grants", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "users", "{{sqlUserNik}}", "grants"] }
+      }
+    },
+    {
+      "name": "12. Check the user's effective keys",
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+          "if (!pm.collectionVariables.get('sqlUserNik')) pm.execution.skipRequest();"
+        ] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "const keys = pm.response.json().data.keys;",
+          "['view', 'create', 'edit', 'delete'].forEach(a => pm.test('has report_builder.' + a + ' (if the user holds HRIS Full Access)', () => pm.expect(keys).to.include('hris_web.report.report_builder.' + a)));",
+          "pm.test('has report_builder_sql.create', () => pm.expect(keys).to.include('hris_web.report.report_builder_sql.create'));"
+        ] } }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": { "raw": "{{usersBaseUrl}}/api/access/users/{{sqlUserNik}}", "host": ["{{usersBaseUrl}}"], "path": ["api", "access", "users", "{{sqlUserNik}}"] }
+      }
+    }
+  ]
+}

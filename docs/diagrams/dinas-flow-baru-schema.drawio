@@ -1,0 +1,206 @@
+<mxfile host="app.diagrams.net" agent="claude-code">
+  <diagram name="Schema dinas flow baru" id="Schema_dinas_flow_baru">
+    <mxGraphModel dx="1414" dy="1223" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="c50" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;align=left;verticalAlign=top;fontSize=12;spacingLeft=6;spacingRight=6;spacingTop=4;" value="- Biru: ess_transaction (transaksi).&amp;nbsp;&lt;div&gt;- Hijau: ess_master. Ungu: hr_master.&amp;nbsp;&lt;/div&gt;&lt;div&gt;- Garis: kaki &quot;garpu&quot; = sisi child (FK), ujung &quot;1&quot; = tabel yang dirujuk.   Tanda 0..1 = FK boleh NULL.&lt;/div&gt;&lt;div&gt;- Garis dari trn_dinas_new ke tabel di kiri mengikuti kolom FK bernama sama   (nik / approver_nik / *_by -&amp;gt; mst_biodata, kode_perusahaan, kode_activity,   kode_trip_type, kode_route_type, kode_request_type).&lt;/div&gt;&lt;div&gt;- Kolom audit (created_at/by, updated_at/by) ada di semua tabel dan merujuk   mst_biodata.nik; tidak digambar.&amp;nbsp;&lt;span style=&quot;background-color: transparent; color: light-dark(#000000, var(--ge-light-color, #ffffff));&quot;&gt;Sumber: docs/sql/2026-10-31-dinas-*.sql.&lt;/span&gt;&lt;/div&gt;&lt;div&gt;&lt;span style=&quot;background-color: transparent; color: light-dark(#000000, var(--ge-light-color, #ffffff));&quot;&gt;- Satu trip = satu karyawan (nik) + tamu; baris passenger employee dibuat otomatis.&lt;/span&gt;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="270" width="600" y="830" as="geometry" />
+        </mxCell>
+        <mxCell id="c2" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="&lt;b&gt;trn_dinas_new&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK id&lt;br&gt;FK nik&lt;br&gt;revision&lt;br&gt;start_date&lt;br&gt;end_date&lt;br&gt;end_date_estimated&lt;br&gt;purpose&lt;br&gt;deskripsi&lt;br&gt;FK kode_activity&lt;br&gt;FK kode_trip_type&lt;br&gt;FK kode_route_type&lt;br&gt;FK kode_request_type&lt;br&gt;FK kode_perusahaan&lt;br&gt;FK origin_city&lt;br&gt;FK approver_nik&lt;br&gt;approved_at / _by&lt;br&gt;approved_final_at / _by&lt;br&gt;rejected_at / _by / _reason&lt;br&gt;canceled_at / _by / _reason&lt;br&gt;finished_at / _by&lt;br&gt;actual_return_date&lt;br&gt;activity_start / _end" vertex="1">
+          <mxGeometry height="392" width="270" x="480" as="geometry" />
+        </mxCell>
+        <mxCell id="c3" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="&lt;b&gt;trn_dinas_destination&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK id&lt;br&gt;FK id_dinas&lt;br&gt;seq&lt;br&gt;FK origin_city&lt;br&gt;FK destination_city&lt;br&gt;departure_date&lt;br&gt;return_date&lt;br&gt;canceled_at / _by / _reason" vertex="1">
+          <mxGeometry height="168" width="270" x="870" as="geometry" />
+        </mxCell>
+        <mxCell id="c4" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="&lt;b&gt;trn_dinas_new_approval&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK id&lt;br&gt;FK id_dinas&lt;br&gt;revision&lt;br&gt;step (superior / om)&lt;br&gt;action (approved / rejected)&lt;br&gt;reason&lt;br&gt;is_auto&lt;br&gt;created_at / created_by" vertex="1">
+          <mxGeometry height="168" width="270" x="870" y="208" as="geometry" />
+        </mxCell>
+        <mxCell id="c5" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="&lt;b&gt;trn_dinas_transport&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK id&lt;br&gt;FK id_destination&lt;br&gt;FK kode_transport_type&lt;br&gt;FK kode_operator_requested&lt;br&gt;FK kode_operator&lt;br&gt;FK origin_location&lt;br&gt;FK destination_location&lt;br&gt;origin_text&lt;br&gt;destination_text&lt;br&gt;departure_at&lt;br&gt;return_at&lt;br&gt;deskripsi&lt;br&gt;booking_file_path&lt;br&gt;booking_at / _by&lt;br&gt;canceled_at / _by / _reason" vertex="1">
+          <mxGeometry height="280" width="270" x="1260" as="geometry" />
+        </mxCell>
+        <mxCell id="c6" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="&lt;b&gt;trn_dinas_hotel&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK id&lt;br&gt;FK id_destination&lt;br&gt;FK kode_hotel&lt;br&gt;hotel_lainnya&lt;br&gt;check_in&lt;br&gt;check_out&lt;br&gt;deskripsi&lt;br&gt;booking_file_path&lt;br&gt;booking_at / _by&lt;br&gt;canceled_at / _by / _reason" vertex="1">
+          <mxGeometry height="200" width="270" x="1260" y="330" as="geometry" />
+        </mxCell>
+        <mxCell id="c7" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="&lt;b&gt;trn_dinas_transport_passenger&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK id&lt;br&gt;FK id_transport&lt;br&gt;FK id_passenger&lt;br&gt;nomor_tiket&lt;br&gt;harga&lt;br&gt;file_path&lt;br&gt;issued_at / _by" vertex="1">
+          <mxGeometry height="152" width="270" x="1650" as="geometry" />
+        </mxCell>
+        <mxCell id="c8" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="&lt;b&gt;trn_dinas_hotel_passenger&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK id&lt;br&gt;FK id_hotel&lt;br&gt;FK id_passenger&lt;br&gt;nomor_booking&lt;br&gt;harga&lt;br&gt;file_path&lt;br&gt;issued_at / _by" vertex="1">
+          <mxGeometry height="152" width="270" x="1650" y="330" as="geometry" />
+        </mxCell>
+        <mxCell id="c9" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="&lt;b&gt;trn_dinas_passenger&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK id&lt;br&gt;FK id_dinas&lt;br&gt;passenger_type (employee / guest)&lt;br&gt;FK nik&lt;br&gt;guest_name&lt;br&gt;guest_ktp&lt;br&gt;guest_phone&lt;br&gt;guest_gender&lt;br&gt;guest_birth_date&lt;br&gt;passport_number&lt;br&gt;passport_expiry&lt;br&gt;canceled_at / _by" vertex="1">
+          <mxGeometry height="232" width="270" x="2040" y="140" as="geometry" />
+        </mxCell>
+        <mxCell id="c10" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="&lt;b&gt;mst_hotel&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;kode_kota&lt;br&gt;from_job_level&lt;br&gt;to_job_level" vertex="1">
+          <mxGeometry height="120" width="270" x="1260" y="570" as="geometry" />
+        </mxCell>
+        <mxCell id="c11" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="&lt;b&gt;mst_transport_type&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;is_intercity&lt;br&gt;FK kode_location_type&lt;br&gt;active" vertex="1">
+          <mxGeometry height="120" width="250" x="1040" y="-270" as="geometry" />
+        </mxCell>
+        <mxCell id="c12" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="&lt;b&gt;mst_transport_operator&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;FK kode_transport_type&lt;br&gt;active" vertex="1">
+          <mxGeometry height="104" width="250" x="1350" y="-254" as="geometry" />
+        </mxCell>
+        <mxCell id="c13" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="&lt;b&gt;mst_transport_location&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;short_code&lt;br&gt;FK kode_location_type&lt;br&gt;FK kode_kota&lt;br&gt;active" vertex="1">
+          <mxGeometry height="136" width="250" x="1660" y="-286" as="geometry" />
+        </mxCell>
+        <mxCell id="c14" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="&lt;b&gt;mst_transport_location_type&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;active" vertex="1">
+          <mxGeometry height="88" width="250" x="1040" y="-398" as="geometry" />
+        </mxCell>
+        <mxCell id="c15" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" value="&lt;b&gt;mst_kota (hr_master)&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;kode_provinsi" vertex="1">
+          <mxGeometry height="88" width="250" x="1970" y="-262" as="geometry" />
+        </mxCell>
+        <mxCell id="c16" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" value="&lt;b&gt;mst_biodata (hr_master)&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK nik&lt;br&gt;nama&lt;br&gt;nik_superior_01&lt;br&gt;nik_superior_02" vertex="1">
+          <mxGeometry height="104" width="250" x="2430" y="150" as="geometry" />
+        </mxCell>
+        <mxCell id="c17" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" value="&lt;b&gt;mst_kota (hr_master)&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;kode_provinsi" vertex="1">
+          <mxGeometry height="88" width="260" x="690" y="-158" as="geometry" />
+        </mxCell>
+        <mxCell id="c18" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" value="&lt;b&gt;mst_biodata (hr_master)&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK nik&lt;br&gt;nama&lt;br&gt;nik_superior_01&lt;br&gt;nik_superior_02" vertex="1">
+          <mxGeometry height="104" width="250" y="-157" as="geometry" />
+        </mxCell>
+        <mxCell id="c19" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" value="&lt;b&gt;mst_perusahaan (hr_master)&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama" vertex="1">
+          <mxGeometry height="72" width="250" y="-43" as="geometry" />
+        </mxCell>
+        <mxCell id="c20" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="&lt;b&gt;mst_activity&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;kategori&lt;br&gt;is_claim_dinas" vertex="1">
+          <mxGeometry height="104" width="250" y="39" as="geometry" />
+        </mxCell>
+        <mxCell id="c21" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="&lt;b&gt;mst_dinas_trip_type&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;is_international&lt;br&gt;active" vertex="1">
+          <mxGeometry height="104" width="250" y="153" as="geometry" />
+        </mxCell>
+        <mxCell id="c22" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="&lt;b&gt;mst_dinas_route_type&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;is_round_trip&lt;br&gt;end_date_estimable&lt;br&gt;min_legs&lt;br&gt;must_return_to_origin&lt;br&gt;active" vertex="1">
+          <mxGeometry height="152" width="250" y="267" as="geometry" />
+        </mxCell>
+        <mxCell id="c23" parent="1" style="rounded=0;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Courier New;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="&lt;b&gt;mst_dinas_request_type&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;PK kode&lt;br&gt;nama&lt;br&gt;allow_hotel&lt;br&gt;allow_ticket&lt;br&gt;active" vertex="1">
+          <mxGeometry height="120" width="250" y="429" as="geometry" />
+        </mxCell>
+        <mxCell id="c24" edge="1" parent="1" source="c2" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.061224489795918366;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c18" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="440" y="24" />
+              <mxPoint x="440" y="-105" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c25" edge="1" parent="1" source="c2" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.1326530612244898;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c19" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="415" y="52" />
+              <mxPoint x="415" y="-7" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c26" edge="1" parent="1" source="c2" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.23214285714285715;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c20" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c27" edge="1" parent="1" source="c2" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.5229591836734694;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c21" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c28" edge="1" parent="1" source="c2" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.8673469387755102;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c22" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="300" y="340" />
+              <mxPoint x="300" y="343" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c29" edge="1" parent="1" source="c2" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.9387755102040817;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c23" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="325" y="368" />
+              <mxPoint x="325" y="489" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c30" edge="1" parent="1" source="c2" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0.8148148148148148;exitY=0;exitDx=0;exitDy=0;entryX=0.038461538461538464;entryY=1;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c17" value="origin_city">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c31" edge="1" parent="1" source="c3" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0.1111111111111111;exitY=0;exitDx=0;exitDy=0;entryX=0.8076923076923077;entryY=1;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c17" value="origin / destination_city">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c32" edge="1" parent="1" source="c3" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.2976190476190476;exitDx=0;exitDy=0;entryX=1;entryY=0.12755102040816327;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c2" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c33" edge="1" parent="1" source="c4" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.4880952380952381;exitDx=0;exitDy=0;entryX=1;entryY=0.7397959183673469;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c2" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c34" edge="1" parent="1" source="c9" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c2" value="id_dinas">
+          <mxGeometry relative="1" x="-0.55" as="geometry">
+            <Array as="points">
+              <mxPoint x="2175" y="780" />
+              <mxPoint x="615" y="780" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c35" edge="1" parent="1" source="c9" style="endArrow=ERzeroToOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=1;exitY=0.25862068965517243;exitDx=0;exitDy=0;entryX=0;entryY=0.4807692307692308;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c16" value="nik">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c36" edge="1" parent="1" source="c5" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.17857142857142858;exitDx=0;exitDy=0;entryX=1;entryY=0.2976190476190476;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c3" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c37" edge="1" parent="1" source="c6" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.25;exitDx=0;exitDy=0;entryX=1;entryY=0.7142857142857143;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c3" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1200" y="380" />
+              <mxPoint x="1200" y="120" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c38" edge="1" parent="1" source="c7" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.32894736842105265;exitDx=0;exitDy=0;entryX=1;entryY=0.17857142857142858;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c5" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c39" edge="1" parent="1" source="c8" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.32894736842105265;exitDx=0;exitDy=0;entryX=1;entryY=0.25;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c6" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c40" edge="1" parent="1" source="c7" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=1;exitY=0.32894736842105265;exitDx=0;exitDy=0;entryX=0;entryY=0.21551724137931033;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c9" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1980" y="50" />
+              <mxPoint x="1980" y="190" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c41" edge="1" parent="1" source="c8" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=1;exitY=0.32894736842105265;exitDx=0;exitDy=0;entryX=0;entryY=0.8189655172413793;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c9" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1980" y="380" />
+              <mxPoint x="1980" y="330" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c42" edge="1" parent="1" source="c6" style="endArrow=ERzeroToOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c10" value="kode_hotel">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c43" edge="1" parent="1" source="c5" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0.07407407407407407;exitY=0;exitDx=0;exitDy=0;entryX=0.96;entryY=1;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c11" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c44" edge="1" parent="1" source="c5" style="endArrow=ERzeroToOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0.5185185185185185;exitY=0;exitDx=0;exitDy=0;entryX=0.2;entryY=1;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c12" value="operator (requested / final)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c45" edge="1" parent="1" source="c5" style="endArrow=ERzeroToOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0.8888888888888888;exitY=0;exitDx=0;exitDy=0;entryX=0.16;entryY=1;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c13" value="origin / destination_location">
+          <mxGeometry relative="1" x="0.2" as="geometry">
+            <Array as="points">
+              <mxPoint x="1500" y="-60" />
+              <mxPoint x="1700" y="-60" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c46" edge="1" parent="1" source="c12" style="endArrow=ERzeroToOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0;exitY=0.5192307692307693;exitDx=0;exitDy=0;entryX=1;entryY=0.5833333333333334;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c11" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c47" edge="1" parent="1" source="c11" style="endArrow=ERzeroToOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c14" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c48" edge="1" parent="1" source="c13" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=0.36;exitY=0;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c14" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="-354" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c49" edge="1" parent="1" source="c13" style="endArrow=ERmandOne;startArrow=ERmany;endFill=1;startFill=0;html=1;rounded=0;fontSize=11;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#333333;labelBackgroundColor=#ffffff;endSize=10;startSize=10;" target="c15" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

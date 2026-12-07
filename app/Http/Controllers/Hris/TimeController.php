@@ -1,0 +1,169 @@
+<?php
+
+namespace App\Http\Controllers\Hris;
+
+use App\Services\Hris\AccessService;
+use App\Services\Hris\AuditService;
+use App\Services\Hris\EmployeeScope;
+use App\Services\Hris\HrisTime;
+use App\Services\Hris\LeaveService;
+use App\Services\Hris\PolicyService;
+use App\Services\Hris\SchemaService;
+use App\Services\Hris\SessionService;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+
+/** Leave balances and attendance. Leave requests and adjustments are transactions. */
+class TimeController extends HrisController
+{
+    private const LEAVE = '/generate_cuti';
+
+    private const TAPS = '/upload_attendance';
+
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope, private SchemaService $schema,
+        private LeaveService $leave, private PolicyService $policies)
+    {
+        parent::__construct($sessions, $audit, $access);
+    }
+
+    public function balances(Request $request)
+    {
+        $v = $request->validate(['year' => ['required', 'integer', 'between:1900,2200']]);
+        $this->allow($request, self::LEAVE, [...$this->schema->menus(self::LEAVE)['open'], '/severance']);
+        // a reversal belongs to the kind of the row that it takes back
+        $taken = "COALESCE(o.kind, l.kind) = 'Taken'";
+
+        return $this->ok($this->paged($request, $this->db()->table('leave_entries as l')->leftJoin('leave_entries as o', 'o.id', '=', 'l.reversal_of_id')->join('employees as e', 'e.id', '=', 'l.employee_id')
+            ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))->where('l.entitlement_year', $v['year'])
+            ->groupBy('e.employee_no', 'e.full_name', 'l.leave_type_code')->orderBy('e.full_name')
+            ->selectRaw("e.employee_no, e.full_name, l.leave_type_code, SUM(IF($taken, 0, l.days)) entitled, -SUM(IF($taken, l.days, 0)) taken, SUM(l.days) balance, MAX(l.expires_on) expires_on")->get()));
+    }
+
+    /** Gives the entitlement of a year to active employees with enough service. Who already has that year is skipped. */
+    public function generate(Request $request)
+    {
+        $v = $request->validate(['year' => ['required', 'integer', 'between:2000,2200'], 'employee_no' => ['nullable', 'string', 'max:30']]);
+        $this->may($request, self::LEAVE, 'Add');
+        $me = $this->user($request);
+
+        return $this->ok($this->fresh(function () use ($v, $me) {
+            $rows = $this->scope->employees($me)->where('employment_status', 'Active')->when($v['employee_no'] ?? null, fn ($q, $x) => $q->where('employees.employee_no', $x))
+                ->orderBy('employees.id')->lockForUpdate()->get(['employees.id', 'employees.join_date']);
+            $have = $this->db()->table('leave_entries')->where('entitlement_year', $v['year'])->where('leave_type_code', LeaveService::ANNUAL)->whereIn('kind', ['Opening', 'Entitlement'])
+                ->whereIn('employee_id', $rows->pluck('id'))->pluck('employee_id')->flip();
+            $need = (int) $this->policies->value('lv', 'elig');
+            $days = (string) $this->policies->value('lv', 'days');
+            $n = ['added' => 0, 'existing' => 0, 'not_eligible' => 0];
+            foreach ($rows as $e) {
+                // full months of service on 31 December
+                $service = ((int) $v['year'] - (int) substr($e->join_date, 0, 4)) * 12 + 12 - (int) substr($e->join_date, 5, 2);
+                if (isset($have[$e->id])) {
+                    $n['existing']++;
+                } elseif ($service < max(0, $need)) {
+                    $n['not_eligible']++;
+                } else {
+                    $this->leave->add($me, $e->id, (int) $v['year'], 'Entitlement', $days);
+                    $n['added']++;
+                }
+            }
+            $this->audit->add(['action' => 'Generate', 'route' => self::LEAVE, 'record' => 'Leave '.$v['year'], 'after' => $n], $me);
+
+            return $n;
+        }));
+    }
+
+    public function taps(Request $request)
+    {
+        $v = $request->validate(['from' => ['required', 'date_format:Y-m-d'], 'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'search' => ['nullable', 'string', 'max:100'], 'page' => ['nullable', 'integer', 'between:1,100000']]);
+        $this->may($request, self::TAPS);
+        $q = $this->db()->table('attendance_logs as l')->join('employees as e', 'e.id', '=', 'l.employee_id')
+            ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))->whereBetween('l.tapped_at', [$v['from'].' 00:00:00', $v['to'].' 23:59:59']);
+        if (($v['search'] ?? '') !== '') {
+            $like = '%'.addcslashes($v['search'], '%_\\').'%';
+            $q->where(fn ($w) => $w->where('e.employee_no', 'like', $like)->orWhere('e.full_name', 'like', $like));
+        }
+
+        return $this->ok(['total' => (clone $q)->count(), 'rows' => $q->orderByDesc('l.tapped_at')->orderBy('l.id')->offset(((int) ($v['page'] ?? 1) - 1) * 100)->limit(100)
+            ->get(['l.id', 'e.employee_no', 'e.full_name', 'l.tapped_at', 'l.source', 'l.location_code'])]);
+    }
+
+    public function days(Request $request)
+    {
+        $v = $request->validate(['from' => ['required', 'date_format:Y-m-d'], 'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'], 'page' => ['nullable', 'integer', 'between:1,100000']]);
+        $this->may($request, self::TAPS);
+        $q = $this->db()->table('attendance_days as d')->join('employees as e', 'e.id', '=', 'd.employee_id')
+            ->whereIn('e.id', $this->scope->employees($this->user($request))->select('employees.id'))->whereBetween('d.work_date', [$v['from'], $v['to']]);
+
+        return $this->ok(['total' => (clone $q)->count(), 'rows' => $q->orderByDesc('d.work_date')->orderBy('e.full_name')->offset(((int) ($v['page'] ?? 1) - 1) * 100)->limit(100)
+            ->get(['d.id', 'e.employee_no', 'e.full_name', 'd.work_date', 'd.status_code', 'd.time_in', 'd.time_out', 'd.work_minutes', 'd.is_locked', 'd.version'])]);
+    }
+
+    /** All rows are saved or none. A tap that is already there is skipped. The day of the employee is made again. */
+    public function upload(Request $request)
+    {
+        $v = $request->validate([
+            'rows' => ['required', 'array', 'min:1', 'max:5000'],
+            'rows.*.employee_no' => ['required', 'string', 'max:30'],
+            'rows.*.date' => ['required', 'date_format:Y-m-d'],
+            'rows.*.time' => ['required', 'date_format:H:i'],
+            'rows.*.location_code' => ['nullable', 'string', 'max:50'],
+        ]);
+        $this->may($request, self::TAPS, 'Upload');
+        $me = $this->user($request);
+
+        return $this->ok($this->fresh(function () use ($v, $me) {
+            $ids = $this->scope->employees($me)->whereIn('employees.employee_no', array_unique(array_column($v['rows'], 'employee_no')))
+                ->orderBy('employees.id')->lockForUpdate()->pluck('employees.id', 'employees.employee_no');
+            $bad = [];
+            foreach ($v['rows'] as $i => $r) {
+                if (! isset($ids[$r['employee_no']])) {
+                    $bad["rows.$i.employee_no"] = ['This employee is not found.'];
+                } elseif ($r['date'] > HrisTime::today()) {
+                    $bad["rows.$i.date"] = ['This date is in the future.'];
+                }
+            }
+            if ($bad) {
+                throw ValidationException::withMessages($bad);
+            }
+            $added = 0;
+            $days = [];
+            foreach ($v['rows'] as $r) {
+                $id = $ids[$r['employee_no']];
+                $added += $this->db()->table('attendance_logs')->insertOrIgnore(['employee_id' => $id, 'tapped_at' => $r['date'].' '.$r['time'].':00', 'source' => 'Upload',
+                    'location_code' => $r['location_code'] ?? null, 'created_at' => HrisTime::now(), 'created_by' => $me->id]);
+                $days[$id.'|'.$r['date']] = [$id, $r['date']];
+            }
+            foreach ($days as [$id, $date]) {
+                $this->day($me, $id, $date);
+            }
+            $out = ['added' => $added, 'existing' => count($v['rows']) - $added];
+            $this->audit->add(['action' => 'Upload', 'route' => self::TAPS, 'record' => 'Attendance', 'after' => $out], $me);
+
+            return $out;
+        }));
+    }
+
+    /** The first and the last tap. The employee is locked, so two uploads never write the same day. */
+    private function day(object $me, int $employee, string $date): void
+    {
+        $old = $this->db()->table('attendance_days')->where('employee_id', $employee)->where('work_date', $date)->first(['id', 'is_locked', 'version']);
+        if ($old && $old->is_locked) {
+            throw new HrisStop(409, 'LOCKED', "The attendance of $date is locked by a posted payroll. Nothing was saved.");
+        }
+        $t = $this->db()->table('attendance_logs')->where('employee_id', $employee)->whereBetween('tapped_at', [$date.' 00:00:00', $date.' 23:59:59'])
+            ->selectRaw('MIN(tapped_at) a, MAX(tapped_at) z')->first();
+        $one = $t->z === $t->a;
+        $values = ['status_code' => 'Present', 'time_in' => $t->a, 'time_out' => $one ? null : $t->z, 'work_minutes' => $one ? null : intdiv(strtotime($t->z) - strtotime($t->a), 60)];
+        if ($old) {
+            $this->db()->table('attendance_days')->where('id', $old->id)->update($values + ['version' => $old->version + 1, 'updated_at' => HrisTime::now(), 'updated_by' => $me->id]);
+        } else {
+            $this->db()->table('attendance_days')->insert($values + ['employee_id' => $employee, 'work_date' => $date, 'created_at' => HrisTime::now(), 'created_by' => $me->id]);
+        }
+    }
+
+    private function may(Request $request, string $menu, ?string $button = null): void
+    {
+        $this->allow($request, $menu, $this->schema->menus($menu)[$button === null ? 'open' : 'edit'], $button);
+    }
+}

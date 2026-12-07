@@ -1,0 +1,280 @@
+# Changelog
+
+Notable changes to api-hris, written for developers. There are no version tags.
+
+The `Unreleased` block is generated: each commit runs `php scripts/changelog.php --write --next="<subject>"` first, so the changelog goes in the same commit. Everything under `History` is hand-written.
+
+## Unreleased
+
+<!-- changelog-base: 9eca5a9fb3456bd2b406e88c6088b24bfe95fec1 -->
+<!-- unreleased:start -->
+
+### Added
+
+- **dinas:** add employee requests and golden-ticket approval
+- **dinas:** add candidate family history and remove booking deadline
+- **dinas:** complete booking changes and reschedule workflows
+- **dinas:** autocomplete and result cap for transport location lookup
+- **dinas:** add OM work queues, inbox and trip claim
+- **dinas:** enforce the OM claim everywhere and add claim take-over
+- **employee:** add the work phone number to the profile
+- **dinas:** align trip rules with ESS and add arrival time
+- **dinas:** mirror the visibility, rejection notice and refund changes from ESS
+- **dinas:** push trip events to the phone
+- **violation:** add transaction number, end date and list filters
+- **dinas:** add badges to the trip list and detail
+- **dinas:** require a refund amount per issued passenger on trip cancel
+- **dinas:** add a refusal code to dinas error responses
+- **api:** select the message language from Accept-Language
+- **salary-adjustment:** lock posted months and add status, edit and delete
+- **dinas:** add refusal codes and translations to cancellation
+- alamat npwp in new employee form
+- **dinas:** add refusal codes and translations to booking rounds
+- **loan:** add approve, reject, loan number and header filters
+- **loan:** add edit, delete, cancel, unapprove and share columns
+- **dinas:** add refusal codes to booking, reschedule, request and rule checks
+- **dinas:** fall back to superior 2 when superior 1 is missing
+- **perusahaan:** add a per-company attendance backdate limit
+- **perusahaan:** add a per-company limit on approved attendance corrections
+- **cron:** add a secret-header endpoint for the unbooked dinas reminder
+- **perusahaan:** save attendance correction settings in mst_setting_attendance
+- **talent-request:** manage the PTK rule per company
+- **dinas:** notify the superior, requester and OM by push and email
+- **email:** add HRISEmailService and the HRISEmail template
+- **dinas:** accept a drop-off time on a rental car
+- **dinas:** accept an airport in the leg city's province
+- **dinas:** list airports of the picked city's province
+- add nama in bonus/thr
+- **dinas:** use typed cities for bus, train and ship
+- **dinas:** accept several booking and ticket files
+- **dinas:** accept request type flags on the golden ticket admin API
+- **dinas:** hide province rows from the city list with city_only
+- **medical-template:** add klaim_keluarga_oleh, which employee gender claims for the family
+- **medical-template:** maternity for the wife or the employee herself, up to child number max_anak
+- **dinas:** add flight number, rescheduled status and travel agent at issue
+- **dinas:** add cancellation approver name to trip detail
+- **dinas:** add available and mime_type to booking and ticket files
+- **dinas:** show booking, reschedule and cancellation status on the trip lists
+- **dinas:** let train and ship use stations and ports
+- **dinas:** send the actual return date on the trip list row
+- **dinas:** refuse destination edits once booked or started
+- **dinas:** paginate location and city pickers
+- **medical:** prorate inpatient rooms on template balances again
+- **medical-template:** room limit per day on inpatient lines
+- **medical:** HR revises a claim before approving it
+- **dinas:** add the domestic flag to the kota list
+- **dinas:** typed travel agent, issue provider and supplier cancellation form
+- **employee-profile:** add POH edit/delete and emergency contact delete
+- **employee-profile:** add POH edit and delete endpoints
+- **employee-profile:** add emergency contact delete endpoint
+- **dinas:** add the country-code map to the shared config
+- **medical-template:** employee types that may claim for the family
+- **dinas:** refuse inactive cities on new trips and legs
+- **payroll:** add template gaji aktif filter and tipe pinjaman delete
+- **report:** return bupot TER and final per KPP with NPWP from coretax
+- **report:** add PDC report builder
+- **personal-salary:** add status, approval flow and salary letter number
+- **payroll:** warn about open loans when posting salary
+- **bonus-thr:** show preview, employee info and group filter on detail and report
+- **violation:** add deduction start month and deduction setting per warning level
+- **loan:** filter loan detail by periode and return max_amount
+- **violation:** filter by several statuses, guard approve and reject, delete deduction setting
+- **bonus-thr:** search the bonus/THR list by NIK or name
+- **ess-master:** add delete to eight ESS masters
+- **employee:** add job history dates and salary status
+- **payroll:** add ungenerate_gaji endpoint
+- **employee:** add deduction start to violation Excel upload
+- **employee:** add Used Up medical plafon status and period_status
+- **employee:** return the company in personal data center rows
+- **report:** add current and history mode to PDC report builder
+- **report:** add salary history to PDC report builder history mode
+- **employee:** return terminasi in employee_workforce
+- **employee:** support period and renewal for staff types with a period in employee movement
+- **payroll:** add Last SPT CRUD with approve and cancel
+- **violation:** add periode_terkunci flag to violation list
+- **pdc-report:** add From / To fields to PCN history
+- **medical:** add edit access for medical request revisions
+- **access:** use the merged OM transport and accommodation keys
+- **access:** add upload action for Upload Attendance
+- **access:** accept the merged OM screen keys on dinas routes
+- **payroll:** add ungenerate endpoint for bonus/THR
+- **medical:** add revise access for medical process
+- **pcn:** edit, delete and status actions for employee movement, block posted payroll and resigned staff
+- **pcn:** require and validate salary on the PCN form
+- **pcn:** check mappings when a PCN is saved, not only on approve
+- **bank:** filter company bank accounts by kode_perusahaan
+- **salary:** add upah_before and iod to personal salary detail
+- **bpjs:** add additional family to BPJS Kesehatan
+- **personal-gaji:** add active employee list endpoint
+- **salary-adjustment:** allow every active salary component in adjustments
+- **termination:** export BPJS TK NA upload file
+- **dinas:** one head action per O.M business trip process
+- **employee:** export BPJS TK lanjutan upload file
+- **salary:** allow Tunjangan Prestasi in personal salary updates
+- **payroll:** add PPh 21 final generate preview and saved results list
+- **employee:** export BPJS TK baru upload file
+- **report:** add NIK filter to PDC report builder
+- **pdc-report:** add code-only and name-only modes for master fields
+- **dinas:** add requester key actions and cancel, refund, finish routes
+- **pcn:** allow Tunjangan Prestasi in PCN salary rows
+- **payroll:** return PPh 21 final rows from generate and add save endpoint
+- **new-employee:** skip bank checks for CASH, check start date and skip zero salary
+- **violation:** refuse violations dated after the employee's resign date
+- **salary-adjustment:** component name, Processed status and edit of period and component
+- **new-employee:** save is_fresh_graduate from job experience
+- **new-employee:** add nama next to every code in new employee reads
+- **new-employee:** return bpjs kes additional family in new employee detail
+- **new-employee:** create leave plafon, medical carry-over and login account on approve
+- **new-employee:** edit and batch delete new employee drafts
+
+### Changed
+
+- **dinas:** send Dinas notification emails through HRISEmailService
+- **dinas:** rename golden ticket to a shared table with per-type flags
+- **new-employee:** stop collecting ethnicity on the new employee draft
+- **access:** point OM routes at the hris_web.om keys
+- **access:** give dinas assign room and create room their own keys
+- **dinas:** rename target access table to special access
+- **medical-template:** close generate assignment endpoint
+- **om:** merge transport and accommodation access keys
+- **dinas:** drop old om_dinas_reservation keys from access routes
+- **dinas:** drop the claimed-by-other check and open the O.M lookups
+
+### Fixed
+
+- **report:** correct monthly tax report payload
+- **dinas:** copy the reschedule fee to every passenger at issue
+- **dinas:** stop empty booked edits blocking Issue and tighten provider, passport and notice rules
+- **report:** expose final withholding report headers
+- **report:** match final withholding rows to the Coretax template
+- **report:** return headers and npwp_pemotong from report_final_by_kpp
+- **dinas:** stop pushing the unbooked reminder to the phone
+- **salary:** add search and page size to personal salary list
+- **access:** map six routes that had no access entry
+- **dinas:** give each cancellation refusal one meaning
+- **loan:** filter by several statuses and refuse posted months
+- **employee:** apply UAT 07 fixes to new employee, PCN, salary update and violation
+- **dinas:** return a refusal when provider validation refuses a row
+- city options for destination
+- **dinas:** hide Bengkulu, Jambi, Yogyakarta and Banten from city options
+- **dinas:** accept an empty reason on reschedule and booking decisions
+- **dinas:** make the transport re-book reason optional
+- **dinas:** record the requester as canceled_by on trip cancellation
+- **dinas:** hide country rows from the city picker
+- **medical:** refuse a second claim for the same type, patient and receipt date
+- kota master data
+- **npwp-perusahaan:** validate input and use the aktif NPWP of a KPP
+- **biaya-jabatan:** pick biaya jabatan by tanggal_awal and tanggal_akhir
+- **biaya-jabatan:** treat maximum biaya as a monthly cap
+- **violation:** use start date + period as end date and check every active violation
+- **salary-adjustment:** only allow editable active components and fix upload row numbers
+- **new-employee:** accept an identity card without an expiry date
+- **access:** point save_update_salary_form at an existing key
+- **employee:** limit new employee contacts to one per type and usage
+- **payroll:** refuse ungenerate_gaji when a later month is posted or paid
+- **employee:** lock the violation deduction once its month is posted
+- **report:** set status bukti potong from termination, not KPP start
+- **report:** fill Jumlah Bulan Bekerja with 12 for FullYear rows
+- rename typo key
+- **payroll:** ignore canceled Last SPT in PTKP check and PDC report
+- **employee:** add spt to save employee
+- **payroll:** refresh bonus join and resign dates on posting, unpost by row id
+- **access:** map the employee BPJS Kesehatan detail routes
+- **ess-master:** add the missing audit columns on three ess master tables
+- **employee:** return new employee save errors as lists and note one contact per type in template
+- **pcn:** keep acting on edit, search open PCNs by name and survive missing relations
+- **bonus-thr:** pass the process date to the posting salary lookup
+- **loan:** skip eliminated installments in payroll and split PDC loan amounts
+- **bonus-thr:** count PPh on the bonus only, TER rate from salary plus bonus
+- **personal-salary:** show all salary components in personal current salary
+- **personal-salary:** show salary by criteria in personal current salary
+- **personal-salary:** show nomor_surat per component in personal current salary
+- **personal-data-center:** treat terminated employees as inactive in status filter
+- **ess:** read the real column names for medical type and patient in the medical lists
+- **personal-salary:** refuse resigned employees, recheck UMR on approve, require salary_template on upload
+- **payroll:** stop save_gaji creating duplicate salary rows and overwriting posted salary
+- **payroll:** allow bonus items mapped as editable in salary adjustment
+- **new-employee:** accept tunjangan prestasi and salary by criteria components
+- **personal-salary:** match the salary update template by kode_template_gaji instead of name
+- **violation:** lock edit once salary is posted and check end date
+- **payroll:** keep bonus and allowance items out of the saved salary
+- **violation:** refuse delete of non-pending rows and unposting once payroll is processed
+- **payroll:** lock salary save and ungenerate per month and add duplicate cleanup command
+- **payroll:** add unique key on trn_gaji_final per nik and month and map duplicate-key error
+- **report-builder:** show a Job History item for every company, position or type change
+- **violation:** end date is the period in months minus one day
+- **hr-master:** return nama_npp in NPP BPJS by kriteria lists
+- **payroll:** limit salary adjustment components to Editable type
+- **dinas:** confirm candidate trip bookings when O.M books
+- **personal-salary:** send null prorate for components without a salary row
+- **access:** accept the Medical Request edit key on revise_medical
+
+### Other
+
+- merge from test-dd
+- update
+- update
+- update
+- update user_compensation
+- update for employee workfoce
+- update for pcn
+- move pcn history to workforce
+- update view an dupdate terminatiojn
+- update approve termination and pph income master
+- updat enew employee
+- update
+- update
+- update
+- update
+- remove kode_perusahaan
+- update
+- update
+- update
+- update
+- revert back
+- update sorted salary component
+- update
+- update
+- update for payroll
+- update
+- update
+- update
+- updat etp
+- update for bpjs addition
+- update
+- update
+- update
+- update
+- update
+- update
+- update
+- banyak kali pushnya
+- updat efor bpjs kes and bpjs tk
+- update
+- update
+- update
+- update
+- input
+- uupdate
+- upadte
+- update
+- update
+- update for pajak
+- update report
+- update
+- update report
+- update
+- update for bonus thr
+- update
+- update
+- update termination
+- update
+- update
+- changelog
+- update
+
+<!-- unreleased:end -->
+
+## History
+
+Changes before 2026-11-04 are in `git log`.

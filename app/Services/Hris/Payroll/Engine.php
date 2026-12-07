@@ -1,0 +1,581 @@
+<?php
+
+namespace App\Services\Hris\Payroll;
+
+use Brick\Math\BigRational;
+
+/**
+ * The payroll of one employee and month. It only calculates: PayrollData gives the data and nothing is saved here.
+ * The rules and their order are the same as on port 3100 (see tests/Feature/Hris/PayrollEngineTest.php and the
+ * comparison with the October 2026 payroll).
+ */
+class Engine
+{
+    public const VERSION = '2026.12-1';
+
+    /** items that are calculated by BPJS and tax, so an exception changes that calculation and not an item */
+    private const CALCULATED = ['D03', 'D08', 'I56', 'D06', 'I59', 'D04'];
+
+    /** the month that is calculated, also while an earlier month is simulated */
+    private string $month = '';
+
+    public function __construct(private PayrollData $data)
+    {
+    }
+
+    /** @return array<string, mixed> every amount is a BigRational; "comp" is a list of [item code, amount] */
+    public function calculate(int $employeeId, string $p): array
+    {
+        $before = $this->month;
+        $this->month = $p;
+        try {
+            $e = $this->data->employee($employeeId, $p);
+            $x = $this->withFinalTax($e, $p, $this->monthly($e, $p));
+            $plan = $this->data->rules->plan($e['join'], $e['resign'], $p);
+            $x['prorate'] = Q::round(Q::add($plan['now'], $plan['carry']), 4);
+            $x['pr'] = $plan;
+
+            return $this->withGrossUp($e, $p, $x);
+        } finally {
+            $this->month = $before;
+        }
+    }
+
+    /** The taxable income of a month without THR, for the THR tax: as posted, otherwise calculated now (the monthly TER base, also in December). */
+    public function monthBruto(int $employeeId, string $p): BigRational
+    {
+        $posted = $this->data->posted($employeeId, $p);
+        if ($posted !== null) {
+            return Q::n($posted['bruto']);
+        }
+        $before = $this->month;
+        $this->month = $p;
+        try {
+            return $this->monthly($this->data->employee($employeeId, $p), $p)['bruto'];
+        } finally {
+            $this->month = $before;
+        }
+    }
+
+    /**
+     * The salary package of a month for the screen (Salary History): the basic salary and the fixed items of a whole
+     * month (individual, by criteria, by schedule), without monthly inputs, proration or tax.
+     *
+     * @return array{basic:BigRational, items:array<int, array{0:string, 1:BigRational}>}
+     */
+    public function package(int $employeeId, string $p, array $over = []): array
+    {
+        $before = $this->month;
+        $this->month = $p;
+        try {
+            $e = $this->data->employee($employeeId, $p);
+
+            // the job after a PCN, for the items by criteria (company, location, organization, job title, level, type)
+            foreach (['company', 'location', 'department', 'title', 'level', 'type'] as $k) {
+                if (($over[$k] ?? '') !== '') {
+                    $e[$k] = (string) $over[$k];
+                }
+            }
+            if (($over['level'] ?? '') !== '') {
+                $e['grade'] = mb_strtoupper(mb_substr($e['level'], 0, 1));
+            }
+            if (($over['location'] ?? '') !== '') {
+                $e['location_group'] = (string) ($this->data->master('/lokasi', $e['location'])['kode_lokasi_grup'] ?? '');
+            }
+            if (($over['payroll_location'] ?? '') !== '') {
+                $e['payroll_location'] = (string) $over['payroll_location'];
+                $e['payroll_location_group'] = (string) ($this->data->master('/lokasi', $e['payroll_location'])['kode_lokasi_grup'] ?? '');
+            }
+            $items = $this->items($e, $p, ['now' => Q::n(1), 'carry' => Q::n(0)]);
+            // the individual items show the amount of the salary decision, not the amount the payroll pays that month
+            // (the performance allowance is balanced over the year: the user, 03-12-2026)
+            $own = $this->data->individual($employeeId, Rules::last($p));
+            $seen = [];
+            foreach ($items as $i => [$code, $amount]) {
+                if (isset($own[$code])) {
+                    $items[$i][1] = $this->data->isDeduction((string) $code) ? Q::n($own[$code])->negated() : Q::n($own[$code]);
+                    $seen[$code] = true;
+                }
+            }
+            foreach ($own as $code => $amount) {
+                if (! isset($seen[$code]) && ! Q::zero($amount) && ! $this->data->isDeduction((string) $code)) {
+                    $items[] = [(string) $code, Q::n($amount)];
+                }
+            }
+
+            return ['basic' => Q::n($e['basic']), 'items' => $items];
+        } finally {
+            $this->month = $before;
+        }
+    }
+
+    /** The month with the monthly tax rate. $e has the salary and the job of the month that is calculated. */
+    private function monthly(array $e, string $p): array
+    {
+        $rules = $this->data->rules;
+        $plan = $rules->plan($e['join'], $e['resign'], $p);
+        $comp = $this->items($e, $p, $plan);
+        $bonus = $this->data->bonusCodes();
+        foreach ($this->data->other($e['id'], $p) as [$code, $amount]) {
+            // an Editable item of THR Setup (a bonus) is paid by THR & Bonus, not by the monthly payroll (the user, 05-12-2026)
+            if (isset($bonus[$code])) {
+                continue;
+            }
+            $comp[] = [$code, $this->data->isDeduction($code) ? $amount->negated() : $amount];
+        }
+        // the medical claims of ESS of the month (EssMedicalPull, not prorated)
+        foreach ($this->data->medical($e['id'], $p) as [$code, $amount]) {
+            $comp[] = [$code, $this->data->isDeduction($code) ? $amount->negated() : $amount];
+        }
+        $x = ['basic' => Q::round(Q::mul($e['basic'], Q::add($plan['now'], $plan['carry']))), 'comp' => $comp];
+        $this->totals($x);
+        $x['ptkp'] = $this->data->taxStatus($e['id'], $this->month);
+        $x['cat'] = Tax::category($x['ptkp']);
+        $x['dt'] = $this->data->borneByCompany($e['id'], $p);
+        $x['loan'] = Q::n(0);
+        foreach ($this->data->loans($e['id']) as $l) {
+            $x['loan'] = Q::add($x['loan'], LoanSchedule::at($l, $p)['due']);
+        }
+        $fixed = $this->exceptions($e, $p, $x);
+        $this->bpjs($e, $p, $x, $fixed);
+        $x['rate'] = $this->data->tax->rate($x['cat'], $x['bruto']);
+        $x['pph'] = Q::round(Q::pct($x['bruto'], $x['rate']));
+        // a THR / Bonus of the month was taxed first; the monthly payroll finalizes the TER of the month on the salary and the THR together
+        // and takes off the tax already withheld from the THR (the user, 05-12-2026)
+        $thr = $this->data->thr($e['id'], $p, false);
+        if (Q::pos($thr['amount'])) {
+            $all = Q::add($x['bruto'], $thr['amount']);
+            $x['rate'] = $this->data->tax->rate($x['cat'], $all);
+            $x['thrAmount'] = $thr['amount'];
+            $x['thrTax'] = $thr['tax'];
+            $x['terAll'] = Q::round(Q::pct($all, $x['rate']));
+            $x['pph'] = Q::sub($x['terAll'], $thr['tax']);
+        }
+        // a THR with Payment Monthly is paid with this salary: its amount less the loan it paid (the user, 06-12-2026)
+        $paid = $this->data->thrMonthly($e['id'], $p);
+        if ($paid['parts'] !== []) {
+            $x['thrPay'] = $paid['net'];
+            $x['thrLoan'] = $paid['loan'];
+            $x['thrParts'] = $paid['parts'];
+        }
+        if (isset($fixed['D04'])) {
+            $x['pph'] = $fixed['D04'];
+            $x['cnbPph'] = true;
+        }
+        $this->pay($x);
+        $unit = match ($rules->policy['round']) {
+            'Rp 100' => 100, 'Rp 1.000' => 1000, default => 1
+        };
+        $x['thp'] = $unit > 1 ? Q::mul(Q::round(Q::div($x['thp'], $unit)), $unit) : $x['thp'];
+
+        return $x;
+    }
+
+    /** @return array<int, array{0:string, 1:BigRational}> */
+    private function items(array $e, string $p, array $plan): array
+    {
+        $rules = $this->data->rules;
+        $factor = Q::add($plan['now'], $plan['carry']);
+        $scheduled = $this->data->scheduled($e['id'], $p);
+        // a scheduled deduction (e.g. cooperative savings) lowers the pay
+        $comp = array_map(fn ($c) => $this->data->isDeduction($c[0]) && Q::pos($c[1]) ? [$c[0], $c[1]->negated()] : $c, array_values(array_filter($scheduled, fn ($c) => ! $this->data->isIndividual($c[0]))));
+        foreach ($this->data->individual($e['id'], Rules::last($p)) as $code => $amount) {
+            // an Editable item in a salary decision (the old HRIS) is paid every month too; an upload of the month (Other Income) replaces it
+            $editable = strcasecmp((string) $this->data->item((string) $code, 'metode'), 'Editable') === 0;
+            if (($editable || $code === $rules->ik) && $this->data->hasUpload($e['id'], $p, (string) $code)) {
+                continue;
+            }
+            if (($this->data->isIndividual((string) $code) || $editable) && ! Q::zero($amount)) {
+                $comp[] = [(string) $code, $this->data->isDeduction((string) $code) ? $amount->negated() : $amount];
+            }
+        }
+        $out = [];
+        foreach ($comp as [$code, $amount]) {
+            if ($code === $rules->tp || $code === $rules->ik) {
+                $amount = Q::round($this->allowance($e, $code, (int) substr($p, 0, 4))[$p]['paid'] ?? 0);
+            } elseif ($code === $rules->bpc) {
+                continue;
+            } elseif ($rules->policy['pr_comp'] !== 'Basic salary only' && $this->data->item($code) && ! $this->data->isDeduction($code)) {
+                $amount = Q::round(Q::mul($amount, $factor));
+            } else {
+                $out[] = [$code, $amount];
+
+                continue;
+            }
+            if (! Q::zero($amount)) {
+                $out[] = [$code, $amount];
+            }
+        }
+        if ((int) substr($p, 5, 2) === $this->data->leaveAllowanceMonth()) {
+            $amount = Q::round($this->data->leaveAllowance($e, (int) substr($p, 0, 4) - 1)['amount']);
+            if (Q::pos($amount)) {
+                $out[] = [$rules->bpc, $amount];
+            }
+        }
+        $out = $this->criteria($e, $p, $factor, $out);
+        // an uploaded performance allowance replaces the calculated one
+        $given = $e['foreign'] ? array_filter($scheduled, fn ($c) => $c[0] === $rules->tp) : [];
+        if ($given || $this->data->hasUploadedAllowance($e['id'], $p)) {
+            $out = array_filter($out, fn ($c) => $c[0] !== $rules->tp);
+        }
+        $sum = Q::add(0, ...array_column($given, 1));
+        if (! Q::zero($sum) && ! $this->data->hasUploadedAllowance($e['id'], $p)) {
+            $out[] = [$rules->tp, $sum];
+        }
+
+        return array_values($out);
+    }
+
+    /** The performance allowance of a year. @return array<string, array{normal:BigRational, paid:BigRational}> */
+    public function allowance(array $e, string $code, int $year): array
+    {
+        $rules = $this->data->rules;
+        $second = $code === $rules->ik;
+
+        // an employee who came from another payroll (Non-staff to Staff, the user, 03-12-2026) has the right from the Start Date
+        $from = max((string) $e['join'], (string) ($e['start'] ?? '')) ?: null;
+
+        return $rules->allowance($year, $from, $e['resign'],
+            fn (string $p) => $this->data->allowanceBase($e, $code, $p),
+            fn (string $p) => $this->data->allowanceRate($e, $p, $second ? 'ik' : 'tp'),
+            fn (string $p) => $second && $rules->policy['sp_apply'] === 'First item only' ? 0 : $rules->warning($this->data->warnings($e['id']), $p));
+    }
+
+    /** The fixed income of a month besides the basic salary, with the full performance allowance (a base of THR). */
+    public function fixedAllowances(array $e, string $p): BigRational
+    {
+        $sum = Q::n(0);
+        $special = [$this->data->rules->tp, $this->data->rules->ik];
+        foreach ($this->calculate($e['id'], $p)['comp'] as [$code, $amount]) {
+            $system = (string) $this->data->item($code, 'sistem') !== '' && $code !== 'I52';
+            if (Q::pos($amount) && ! $system && ! in_array($code, $special, true) && ! $this->data->isDeduction($code) && strcasecmp((string) $this->data->item($code, 'metode'), 'Editable') !== 0) {
+                $sum = Q::add($sum, $amount);
+            }
+        }
+
+        return Q::add($sum, ...array_map(fn ($code) => $this->data->allowanceBase($e, $code, $p), $special));
+    }
+
+    /** Salary by Criteria: the amount of the combination of this employee, unless the employee already has the item. */
+    /**
+     * The items by criteria of a job that is not an employee yet (a new hire before Post), for a full month: the same rule
+     * as the payroll. $job has company, location, department, title, level, type; $items the items of the salary template.
+     *
+     * @return array<string, BigRational>
+     */
+    public function criteriaOfJob(array $job, array $items, string $p): array
+    {
+        $e = array_map('strval', $job) + ['company' => '', 'location' => '', 'payroll_location' => '', 'department' => '', 'title' => '', 'level' => '', 'type' => ''];
+        $e['items'] = $items;
+        $e['grade'] = mb_strtoupper(mb_substr($e['level'], 0, 1));
+        $e['location_group'] = (string) ($this->data->master('/lokasi', $e['location'])['kode_lokasi_grup'] ?? '');
+        $e['payroll_location_group'] = (string) ($this->data->master('/lokasi', $e['payroll_location'])['kode_lokasi_grup'] ?? '');
+        $out = [];
+        foreach ($this->criteria($e, $p, Q::n(1), []) as [$code, $amount]) {
+            $out[(string) $code] = $amount;
+        }
+
+        return $out;
+    }
+
+    private function criteria(array $e, string $p, BigRational $factor, array $comp): array
+    {
+        $have = array_flip(array_column($comp, 0));
+        $e += $this->data->placeOf($e);
+        foreach ($this->data->criteria($p) as $h) {
+            if (! $h['sk'] && ! empty($h['away']) && ! $e['away']) {
+                continue;
+            }
+            if (isset($have[$h['code']]) || (! $h['sk'] && $e['items'] && ! in_array($h['code'], $e['items'], true)) || ! $h['by']) {
+                continue;
+            }
+            // an upload of the month (Other Income) replaces the item of the salary decision
+            if ($h['sk'] && isset($e['id']) && $this->data->hasUpload((int) $e['id'], $p, $h['code'])) {
+                continue;
+            }
+            // Paid from Salary Decision = Yes (the old HRIS): the item of the latest salary decision is paid at its amount; not in it or 0 = not paid
+            $amount = $h['sk'] ? ($sk ??= ($e['id'] ?? null) ? $this->data->individual((int) $e['id'], Rules::last($p)) : [])[$h['code']] ?? null
+                : self::criteriaAmount($h, array_map(fn (string $k) => (string) ($e[$k] ?? ''), $h['by']));
+            if ($amount === null || Q::zero($amount)) {
+                continue;
+            }
+            $amount = $h['full'] ? (Q::pos($factor) ? $amount : Q::n(0)) : Q::round(Q::mul($amount, $factor));
+            if (! Q::zero($amount)) {
+                $comp[] = [$h['code'], $amount];
+                $have[$h['code']] = true;
+            }
+        }
+
+        return $comp;
+    }
+
+    /**
+     * The amount for the values of the employee. A value written as (NULL) means any value (the old HRIS, e.g. Tunjangan Acting:
+     * any position, or a set position): the row with the most own values wins.
+     */
+    private static function criteriaAmount(array $h, array $vals): ?BigRational
+    {
+        $n = count($vals);
+        $best = null;
+        $bestOwn = -1;
+        for ($mask = 0; $mask < (1 << $n); $mask++) {
+            $v = $vals;
+            $own = $n;
+            for ($i = 0; $i < $n; $i++) {
+                if ($mask & (1 << $i)) {
+                    $v[$i] = '(NULL)';
+                    $own--;
+                }
+            }
+            $a = $h['amounts'][implode(';', $v)] ?? null;
+            if ($a !== null && $own > $bestOwn) {
+                $best = $a;
+                $bestOwn = $own;
+            }
+        }
+
+        return $best;
+    }
+
+    /** C&B exceptions. @return array<string, BigRational> the fixed amounts of calculated items */
+    private function exceptions(array $e, string $p, array &$x): array
+    {
+        $fixed = [];
+        $names = [];
+        foreach ($this->data->exceptions($e['id'], $p) as $r) {
+            $amount = $r['type'] === 'Not paid' ? Q::n(0) : Q::n($r['amount']);
+            $names[] = $r['code'].' '.$r['type'];
+            if (in_array($r['code'], self::CALCULATED, true)) {
+                $fixed[$r['code']] = $amount;
+            } elseif ($r['code'] === 'I01') {
+                $x['basic'] = $amount;
+            } else {
+                $x['comp'] = array_values(array_filter($x['comp'], fn ($c) => $c[0] !== $r['code']));
+                if ($r['type'] === 'Fixed amount' && ! Q::zero($amount)) {
+                    $x['comp'][] = [$r['code'], $this->data->isDeduction($r['code']) ? $amount->negated() : $amount];
+                }
+            }
+        }
+        if ($names) {
+            $this->totals($x);
+            $x['cnb'] = $names;
+        }
+
+        return $fixed;
+    }
+
+    private function bpjs(array $e, string $p, array &$x, array $fixed): void
+    {
+        $tk = $this->data->employment($e['id'], $p);
+        $kes = $this->data->health($e['id'], $p);
+        $t = $tk['template'];
+        $k = $kes['template'];
+        $in = array_filter($x['comp'], fn ($c) => Q::pos($c[1]));
+        $sum = fn (array $rows) => Q::add(0, ...array_column($rows, 1));
+        $extra = $sum(array_filter($in, fn ($c) => $this->data->item($c[0], 'bpjs_base') === 'Yes'));
+        $base = Q::round(Q::add($x['basic'], $extra));
+        // the BPJS TK formula of the setting: Job Level = a set wage per job level; Highest UMP vs Salary = the salary, at least the minimum wage
+        $formula = (string) ($t['formula'] ?? '');
+        $levels = [];
+        foreach (preg_split('/[;,]/', (string) ($t['level_base'] ?? '')) as $pair) {
+            [$lvl, $amt] = array_map('trim', explode('=', $pair, 2)) + [1 => ''];
+            $levels[$lvl] = $amt;
+        }
+        if (strcasecmp($formula, 'Job Level') === 0 && is_numeric($levels[(string) ($e['level'] ?? '')] ?? null)) {
+            $base = Q::n($levels[(string) $e['level']]);
+        } elseif (strcasecmp($formula, 'Highest UMP vs Salary') === 0 && Q::pos($base)) {
+            $base = Q::max($base, $this->data->minimumWage($e['payroll_location'], $p));
+        }
+        $base = Q::pos($base) ? Q::max($base, $t['min_gaji'] ?? 0) : Q::n(0);
+        $premi = Q::n($k['premi_maks'] ?? 0);
+        $max = Q::pos($premi) && Q::cmp($premi, 1000000000) < 0 ? $premi : Q::n(12000000);
+        // health: the whole salary of the month, not only the days worked
+        $full = Q::round(Q::add(Q::zero($e['basic']) ? $x['basic'] : $e['basic'], $extra));
+        $kb = Q::n(0);
+        if (! Q::zero($base)) {
+            $wage = ($k['tipe_bpjs'] ?? '') === 'by UMR' ? $this->data->minimumWage($e['payroll_location'], $p) : Q::n(0);
+            $kb = ($k['tipe_bpjs'] ?? '') === 'by UMR' ? (Q::zero($wage) ? $full : $wage) : Q::min($max, $full);
+        }
+        $cap = Q::zero($t['maks_gaji_jp'] ?? 0) ? Q::n(11086300) : Q::n($t['maks_gaji_jp']);
+        // the pension contribution stops after the month of the pension age
+        $old = $e['birth'] && Rules::months($e['birth'], $p) > ((int) ($t['maks_umur_jp'] ?? 0) ?: 59) * 12;
+        // the pension program is only for Indonesian citizens: a foreign worker (TKA) or another nationality pays no JP (the user, 04-12-2026),
+        // unless the BPJS TK setting "JP for Foreign Workers (TKA)" is Paid (a setting, in case the government asks for it; the user, 04-12-2026)
+        $foreign = ($t['jp_tka'] ?? 'Not paid') !== 'Paid'
+            && ($e['foreign'] || ($e['nationality'] !== '' && ! in_array(strtoupper($e['nationality']), ['ID', 'IDN', 'WNI', 'INA'], true)));
+        $jb = $old || $foreign ? Q::n(0) : Q::min($base, $cap);
+        $part = fn (BigRational $of, array $from, string $key) => Q::round(Q::pct($of, $from[$key] ?? 0));
+        $b = ['base' => $base, 'kb' => $kb, 'jb' => $jb, 'jkk' => $part($base, $t, 'jkk'), 'jkm' => $part($base, $t, 'jk'), 'jhtC' => $part($base, $t, 'jht_p'), 'jhtE' => $part($base, $t, 'jht_tk'),
+            'jpC' => $part($jb, $t, 'jp_p'), 'jpE' => $part($jb, $t, 'jp_tk'), 'kesC' => $part($kb, $k, 'perusahaan'), 'kesE' => $part($kb, $k, 'karyawan')];
+        // paid after leaving: no BPJS
+        $gone = $e['resign'] && $e['resign'] < Rules::first($this->month);
+        if ($gone || ! $tk['member']) {
+            $b = array_merge($b, array_fill_keys(['jkk', 'jkm', 'jhtC', 'jhtE', 'jpC', 'jpE'], Q::n(0)));
+        }
+        if ($gone || ! $kes['member']) {
+            $b = array_merge($b, array_fill_keys(['kesC', 'kesE'], Q::n(0)));
+        }
+        foreach (['D03' => ['jhtE', 'jhtC'], 'D08' => ['jpE', 'jpC']] as $code => [$own, $company]) {
+            if (isset($fixed[$code])) {
+                $b[$own] = $fixed[$code];
+                $b[$company] = Q::zero($fixed[$code]) ? Q::n(0) : $b[$company];
+            }
+        }
+        if (isset($fixed['I56'])) {
+            $b['jkk'] = $fixed['I56'];
+            $b['jkm'] = Q::n(0);
+        }
+        if ((isset($fixed['D06']) || isset($fixed['I59'])) && Q::zero($fixed['D06'] ?? 0) && Q::zero($fixed['I59'] ?? 0)) {
+            $b['kesE'] = $b['kesC'] = Q::n(0);
+        }
+        $x['kesE'] = $b['kesE'];
+        $x['kesC'] = $b['kesC'];
+        $x['tkE'] = Q::add($b['jhtE'], $b['jpE']);
+        $x['tkC'] = Q::add($b['jkk'], $b['jkm'], $b['jhtC'], $b['jpC']);
+        $x['tk'] = $b;
+        // the taxable items of the PPh Template when it lists them, otherwise the PPh 21 setting of each salary item
+        $taxed = $this->data->taxItems($e['id'], $p);
+        $x['nonTax'] = $sum(array_filter($in, fn ($c) => $taxed !== null ? ! isset($taxed[strtoupper((string) $c[0])]) && (string) $c[0] !== 'I52' : $this->data->item($c[0], 'pph21') === 'Not taxable'));
+        $less = $sum(array_filter($x['comp'], fn ($c) => Q::cmp($c[1], 0) < 0 && $this->data->isDeduction($c[0])
+            && ($taxed !== null ? isset($taxed[strtoupper((string) $c[0])]) : $this->data->item($c[0], 'pph21') === 'Reduces taxable income')))->negated();
+        if ($taxed !== null && ! isset($taxed['I01'])) {
+            $x['nonTax'] = Q::add($x['nonTax'], $x['basic']);
+        }
+        $x['bruto'] = $taxed === [] ? Q::n(0) : Q::add(Q::max(0, Q::sub($x['gross'], $x['nonTax'], $less)), $b['kesC'], $b['jkk'], $b['jkm']);
+    }
+
+    private function totals(array &$x): void
+    {
+        $x['allow'] = Q::add(0, ...array_column(array_filter($x['comp'], fn ($c) => Q::pos($c[1])), 1));
+        $x['ded'] = Q::add(0, ...array_column(array_filter($x['comp'], fn ($c) => Q::cmp($c[1], 0) < 0), 1))->negated();
+        $x['gross'] = Q::add($x['basic'], $x['allow']);
+    }
+
+    private function pay(array &$x): void
+    {
+        $x['thp'] = Q::add(Q::sub($x['gross'], $x['kesE'], $x['tkE'], $x['dt'] ? 0 : $x['pph'], $x['loan'], $x['ded']), $x['thrPay'] ?? 0);
+    }
+
+    /** December and the resign month: the tax of the year minus what was already paid. */
+    private function withFinalTax(array $e, string $p, array $x): array
+    {
+        $year = substr($p, 0, 4);
+        $m = (int) substr($p, 5, 2);
+        $leaving = $this->data->termination($e['id'], $year);
+        $resigned = substr((string) ($e['resign'] ?: ($leaving['date'] ?? '')), 0, 7) === $p;
+        if ($m !== 12 && ! $resigned) {
+            return $x;
+        }
+        $first = str_starts_with((string) $e['join'], $year) ? (int) substr($e['join'], 5, 2) : 1;
+        // after a transfer to another company the tax year starts in the month of the transfer
+        $first = max($first, $this->data->companyMonth($e['id'], $p) ?? 1);
+        $months = [];
+        for ($k = $first; $k < $m; $k++) {
+            $months[] = $this->paidMonth($e, sprintf('%s-%02d', $year, $k), null);
+        }
+        $months[] = $this->paidMonth($e, $p, $x);
+        $reason = $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : 'December';
+        $f = $this->data->tax->yearly($months, $this->data->taxMonths($e, (int) $year, $first, $m, array_column($months, 'bruto')), $x['ptkp'], $reason);
+        // the THR of this month already paid its own tax: it is taken off the last tax like the tax of the other months (as Blue; the user, 04-12-2026)
+        $thrTax = $this->data->thr($e['id'], $p, false)['tax'];
+        if (! Q::zero($thrTax)) {
+            $f['terPaid'] = Q::add($f['terPaid'], $thrTax);
+            $f['last'] = Q::sub($f['last'], $thrTax);
+            $f['refund'] = Q::cmp($f['last'], 0) < 0;
+            $f['thrTax'] = $thrTax;
+        }
+        $x['terMonthly'] = $x['pph'];
+        $x['pph'] = $f['last'];
+        $x['final'] = ['reason' => $reason] + $f;
+        $this->pay($x);
+
+        return $x;
+    }
+
+    /** A month for the yearly tax: as posted; otherwise as the last posted month of the year; otherwise calculated now. */
+    private function paidMonth(array $e, string $p, ?array $now): array
+    {
+        $posted = $now === null ? $this->data->posted($e['id'], $p) : null;
+        $c = $now ?? $posted ?? $this->data->lastPosted($e['id'], $p) ?? $this->monthly($e, $p);
+        $thr = $this->data->thr($e['id'], $p, $posted !== null);
+
+        return ['bruto' => Q::add($c['bruto'], $thr['amount']), 'iur' => Q::n($c['tkE']), 'ter' => Q::add($c['pph'], $thr['tax'])];
+    }
+
+    private function withGrossUp(array $e, string $p, array $x): array
+    {
+        $method = $this->data->taxMethod($e['id'], $p);
+        $up = fn (string $m) => $m === 'Gross Up' || $m === 'Mix';
+        if (! isset($x['final'])) {
+            if (! $up($method)) {
+                return $x;
+            }
+            [$g, $n] = $this->split($e['id'], $p, $x, $method);
+            $r = $this->data->tax->grossUpMonth($x['ptkp'], $g, $n);
+            $this->addAllowance($x, $r['X']);
+            $x['pph'] = $r['tG'];
+            $x['rate'] = Q::round($r['rate'], 2);
+            $x['gu'] = ['m' => $method] + $r;
+            $this->pay($x);
+
+            return $x;
+        }
+        // the last month: only when a month of this year had a gross-up
+        $year = substr($p, 0, 4);
+        $m = (int) substr($p, 5, 2);
+        $first = str_starts_with((string) $e['join'], $year) ? (int) substr($e['join'], 5, 2) : 1;
+        $any = $up($method);
+        $rows = [];
+        for ($k = $first; $k < $m; $k++) {
+            $q = sprintf('%s-%02d', $year, $k);
+            $c = $this->data->posted($e['id'], $q) ?? $this->calculate($e['id'], $q);
+            $gu = $c['gu'] ?? null;
+            $any = $any || $gu;
+            $thr = $this->data->thr($e['id'], $q, false);
+            $rows[] = ['b' => Q::add(Q::sub($c['bruto'], $gu['X'] ?? 0), $thr['amount']), 'X' => Q::n($gu['X'] ?? 0), 'C' => Q::add($gu ? $gu['N'] : $c['bruto'], $thr['amount']),
+                'iur' => Q::n($c['tkE']), 'own' => $gu ? Q::n(0) : Q::n($c['tkE']), 'w' => Q::add($c['pph'], $thr['tax'])];
+        }
+        if (! $any) {
+            return $x;
+        }
+        $rows[] = ['b' => $x['bruto'], 'X' => Q::n(0), 'C' => $up($method) ? $this->split($e['id'], $p, $x, $method)[1] : $x['bruto'],
+            'iur' => $x['tkE'], 'own' => $up($method) ? Q::n(0) : $x['tkE'], 'w' => $this->data->thr($e['id'], $p, false)['tax']];
+        $sum = fn (string $k) => Q::add(0, ...array_column($rows, $k));
+        $y = $this->data->tax->grossUpYear($sum('b'), $sum('C'), $sum('iur'), $sum('own'), $this->data->taxMonths($e, (int) $year, $first, $m, array_map(fn ($r) => Q::add($r['b'], $r['X']), $rows)), $x['ptkp'], $x['final']['reason']);
+        $paid = $sum('w');
+        $this->addAllowance($x, Q::sub($y['X'], $sum('X')));
+        $x['pph'] = Q::sub($y['tax'], $paid);
+        $x['final'] = array_merge($x['final'], ['method' => $method, 'allowYear' => $y['X'], 'allowPaid' => $sum('X'), 'borneEmp' => $y['tC'], 'bruto' => Q::add($sum('b'), $y['X']),
+            'bj' => Q::round($y['F']['bj']), 'neto' => Q::round($y['F']['neto']), 'netoTax' => Q::round($y['F']['net']), 'pkp' => $y['F']['pkp'], 'layers' => $y['F']['layers'],
+            'tax' => Q::round($y['F']['tax']), 'taxDue' => $y['tax'], 'terPaid' => $paid, 'last' => $x['pph'], 'refund' => Q::cmp($x['pph'], 0) < 0]);
+        $this->pay($x);
+
+        return $x;
+    }
+
+    private function addAllowance(array &$x, BigRational $amount): void
+    {
+        $x['comp'][] = ['I52', $amount];
+        foreach (['allow', 'gross', 'bruto'] as $k) {
+            $x[$k] = Q::add($x[$k], $amount);
+        }
+    }
+
+    /** @return array{0:BigRational, 1:BigRational} the income of which the company pays the tax, and the rest */
+    private function split(int $id, string $p, array $x, string $method): array
+    {
+        if ($method === 'Gross Up') {
+            return [$x['bruto'], Q::n(0)];
+        }
+        $codes = $this->data->grossUpItems($id, $p);
+        // only taxable income is split (an item that is not taxed is in neither part)
+        $taxed = $this->data->taxItems($id, $p);
+        $own = in_array('BASIC', $codes, true) ? Q::n(0) : $x['basic'];
+        foreach ($x['comp'] as [$code, $amount]) {
+            $isTaxed = $taxed !== null ? isset($taxed[strtoupper((string) $code)]) : $this->data->item($code, 'pph21') !== 'Not taxable';
+            $own = Q::pos($amount) && $isTaxed && $code !== 'I52' && ! in_array(strtoupper($code), $codes, true) ? Q::add($own, $amount) : $own;
+        }
+
+        return [Q::sub($x['bruto'], $own), $own];
+    }
+}

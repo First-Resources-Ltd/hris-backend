@@ -1,0 +1,798 @@
+<?php
+
+namespace App\Services\Hris;
+
+use App\Services\Hris\Payroll\Q;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+
+/**
+ * Port 3300 (the user, 06-12-2026): the full backup of the old HRIS (databases u7165805_*) into a copy of port 3200.
+ * - Masters: those of port 3200 stay; every master of the old HRIS whose code is not there yet is added ("master all").
+ * - Employees: everyone who worked on or after 1 January 2025, with the data of the backup ("backup menang"): the
+ *   employees, transactions and payroll of port 3200 in this database are replaced.
+ * - Transactions: 2025 and 2026 only; the salary decision in force on 1 January 2025 is the opening one.
+ * - Payroll: the posted months that have amounts in the backup (January-October 2026; 2025 has no amounts in it).
+ * Only works in the environment hrisfull on the database hris_full. The old databases are only read. Messages only have counts.
+ */
+class LegacyFullImport
+{
+    /** transactions of 2026 only (the user, 07-12-2026: "Untuk transaksi, bawa saja dl tahun 2026"); the salary in force on 1 January 2026 opens */
+    public const FROM = '2026-01-01';
+
+    private const OLD = 'u7165805_';
+
+    /** collection => old table, where the names differ */
+    private const TABLES = ['/bpjs_kesehatan' => 'payroll_2026.mst_bpjs_kes', '/lokasi_group' => 'hr_master_2026.mst_lokasi_grup', '/group_bisnis' => 'hr_master_2026.mst_grup_bisnis',
+        '/jl_group' => 'hr_master_2026.mst_grup_tingkat_jabatan', '/__terminasi' => 'hr_master_2026.mst_terminasi', '/group_komponen_gaji' => 'payroll_2026.mst_grup_komponen_gaji',
+        '/pph_template' => 'payroll_2026.mst_template_pph', '/detail_perusahaan' => 'hr_transaksi_2026.trn_detail_perusahaan'];
+
+    /** settings of payroll and tax: only those of port 3200 (the latest), the old rows have no dates and rates in the form of HRIS */
+    private const SETTINGS = ['/ptkp', '/pph_pajak', '/pph_ter', '/biaya_jabatan', '/pph_pesangon', '/umr', '/kriteria_gaji', '/template_gaji', '/bpjs_kesehatan', '/npwp_perusahaan'];
+
+    /** old column => field of the form (the reverse of the bridge to the old HRIS) */
+    private const RENAME = ['kode_grup_tingkat_jabatan' => 'kode_jl_group', 'kode_tingkat_jabatan_awal' => 'level_start', 'kode_tingkat_jabatan_akhir' => 'level_end',
+        'parent' => 'parent_code', 'kode_lokasi_grup' => 'kode_lokasi_group'];
+
+    /** payroll lines that are not salary items of the employee: employer BPJS (and their offsets), BPJS of the employee, PPh, loans */
+    private const OWN = ['I01', 'I56', 'I59', 'I60', 'I62', 'D01', 'D02', 'D03', 'D04', 'D05', 'D06', 'D07', 'D08'];
+
+    private array $count = [];
+
+    public function __construct(private ImportService $import, private SchemaService $schema)
+    {
+    }
+
+    public function run(callable $say, bool $dry = false): array
+    {
+        if (config('app.env') !== 'hrisfull' || DB::connection('hris')->getDatabaseName() !== 'hris_full') {
+            throw new RuntimeException('This only works for port 3300 (APP_ENV=hrisfull, database hris_full). Nothing was changed.');
+        }
+        ini_set('memory_limit', '3072M');
+        if ($dry) {
+            foreach ($this->masters() as $name => $rows) {
+                $this->count['old masters '.$name] = count($rows);
+            }
+            foreach ($this->settings() as $name => $rows) {
+                $this->count['old settings '.$name] = count($rows);
+            }
+            foreach ($this->people() as $list => $rows) {
+                $this->count[$list] = $list === 'payruns' ? array_sum(array_map(fn ($r) => count($r['rows']), $rows)).' rows in '.count($rows).' months' : count($rows);
+            }
+
+            return $this->count;
+        }
+        $say('masters ...');
+        foreach ($this->import->addMasters($this->masters()) as $what => $n) {
+            $this->count[$what] = $n;
+        }
+        $say('settings of the backup (salary by criteria, minimum wage, company NPWP) ...');
+        foreach ($this->replaceSettings() as $what => $n) {
+            $this->count['settings '.$what] = $n;
+        }
+        $say('master values of the backup ...');
+        foreach ($this->syncMasters() as $what => $n) {
+            $this->count['master values '.$what] = $n;
+        }
+        $say('masters that the backup does not have ...');
+        foreach ($this->dropExtras() as $what => $n) {
+            $this->count['removed (not in the backup) '.$what] = $n;
+        }
+        $say('employees, transactions and payroll of the backup ...');
+        $in = $this->people();
+        $this->wipe();
+        foreach ($this->import->runPeople($in) as $what => $n) {
+            $this->count[$what] = $n;
+        }
+
+        return $this->count;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- masters
+
+    private function masters(): array
+    {
+        $out = [];
+        foreach ($this->schema->collections() as $name) {
+            $table = in_array($name, self::SETTINGS, true) ? null : $this->table($name);
+            if ($table === null) {
+                continue;
+            }
+            $rows = [];
+            // the rates of BPJS TK: the latest row of each code (mst_bpjs_tk_detail_date)
+            $tk = $name === '/bpjs_tk' ? $this->old()->table(self::OLD.'payroll_2026.mst_bpjs_tk_detail_date')->orderBy('tanggal_efektif')->orderBy('id')->get()->keyBy('kode_bpjs_tk') : [];
+            // formula Job Level: the wage base per job level (mst_bpjs_tk_job_level), written as LEVEL=amount
+            $lv = $name === '/bpjs_tk' ? $this->old()->table(self::OLD.'payroll_2026.mst_bpjs_tk_job_level')->orderBy('id')->get()->groupBy('kode_bpjs_tk')
+                ->map(fn ($g) => $g->map(fn ($l) => $l->kode_tingkat_jabatan.'='.$l->formula)->implode('; ')) : collect();
+            $dept = $name === '/trn_posisi' ? $this->old()->table(self::OLD.'hr_transaksi_2026.trn_department')->get()->keyBy('id') : null;
+            foreach ($this->old()->table($table)->get() as $r) {
+                $r = (array) $r;
+                if ($dept !== null) {
+                    $r['kode_department'] = $dept[$r['id_trn_department']]->kode_department ?? '';
+                    $r['kode_lokasi'] = $dept[$r['id_trn_department']]->kode_lokasi ?? '';
+                }
+                foreach (self::RENAME as $a => $b) {
+                    if (array_key_exists($a, $r) && ! array_key_exists($b, $r)) {
+                        $r[$b] = $r[$a];
+                    }
+                }
+                if ($name === '/bpjs_tk' && isset($tk[$r['kode']])) {
+                    $x = $tk[$r['kode']];
+                    $r += ['effective_date' => $x->tanggal_efektif, 'jkk' => $x->jkk, 'jk' => $x->jk, 'jpk' => $x->jpk, 'jht_p' => $x->jht_p, 'jht_tk' => $x->jht_tk,
+                        'jp_p' => $x->jp_p, 'jp_tk' => $x->jp_tk, 'maks_gaji_jp' => $x->maks_gaji_jp, 'maks_umur_jp' => $x->maks_umur_jp, 'min_gaji' => $x->min_gaji];
+                    $r['start_date'] = $r['tanggal_awal'] ?? $x->tanggal_efektif;
+                    $r['level_base'] = (string) ($lv[$r['kode']] ?? '');
+                }
+                if ($name === '/komponen_gaji') {
+                    [$method, $system] = self::ITEM_KIND[$r['type']] ?? [$r['type'], null];
+                    $r['metode'] = $method;
+                    $r['type'] = in_array($r['tipe_pembayaran'] ?? '', ['Upah', 'Non Upah'], true) ? $r['tipe_pembayaran'] : 'Non Upah';
+                    if ($system !== null) {
+                        $r['sistem'] = $system;
+                    }
+                }
+                if ($name === '/pph_template' && ! isset($r['kode'])) {
+                    $r['kode'] = $r['nama'];
+                }
+                // the taxable items of the template (mst_template_pph_detail_gaji); Gross Up items make the method Mix (or Gross Up when all are)
+                if ($name === '/pph_template') {
+                    $d = $this->old()->table(self::OLD.'payroll_2026.mst_template_pph_detail_gaji')->where('id_pph_template', $r['id'])->where('aktif', 1)->orderBy('kode_komponen_gaji')->get();
+                    $gu = $d->where('tipe', 'Gross Up')->pluck('kode_komponen_gaji')->all();
+                    $r['pph_items'] = $d->isEmpty() ? 'NONE' : $d->map(fn ($x) => $x->kode_komponen_gaji.':'.$x->kode_komponen_pph)->implode(',');
+                    // a single gross-up bonus item (UMUM: I73 Retainer Bonus) does not make the template a gross-up one; the basic salary does (EXPAT)
+                    $r['metode'] = ! in_array('I01', $gu, true) ? 'PPh Gross' : (count($gu) === $d->count() ? 'PPh Gross Up' : 'PPh Mix');
+                    $r['gu_comp'] = implode(',', array_map(fn ($c) => $c === 'I01' ? 'BASIC' : $c, $gu));
+                    $r['start_date'] = $r['tanggal_awal'] ?? '';
+                }
+                if (array_key_exists('aktif', $r)) {
+                    $r['aktif'] = (string) $r['aktif'] === '0' ? 'Inactive' : 'Active';
+                }
+                $rows[] = array_map(fn ($v) => $v === null ? '' : (is_scalar($v) ? (string) $v : $v), $r);
+            }
+            $out[$name] = $rows;
+        }
+
+        return $out;
+    }
+
+    /** fields that port 3200 keeps in its own form; the old HRIS has other values for them (the user set them in 3200) */
+    private const KEEP = [];
+
+    /** the old Type of a salary item => Method and System of HRIS (the old Method Monthly/Daily is the pay frequency) */
+    private const ITEM_KIND = ['Individual' => ['Individual', null], 'Items by Criteria' => ['Items by Criteria', null], 'Items by Schedule' => ['Items by Schedule', null],
+        'Editable' => ['Editable', null], 'Bonus & Allowance Item' => ['System', 'THR'], 'BPJS Kesehatan by Company' => ['System', 'BPJS Kesehatan'],
+        'BPJS Kesehatan by Employee' => ['System', 'BPJS Kesehatan'], 'BPJS Ketenagakerjaan' => ['System', 'BPJS Ketenagakerjaan'], 'Loan Installment' => ['System', 'Loan'],
+        'PPh-21' => ['System', 'PPh 21'], 'Tunjangan PPh-21' => ['System', 'PPh 21'], 'Formula' => ['System', null]];
+
+    /**
+     * The values of the backup win (the user, 07-12-2026: "data yg di 3300 hrs sama persis dengan database yg sy berikan"): a master
+     * that port 3200 already had gets the fields, the name and the status of the old row, in the form of HRIS (1/0 become Yes/No).
+     * Fields that only HRIS has stay. Salary masters are not touched here (their amounts are sealed).
+     * @return array<string, int> the masters changed per collection
+     */
+    public function syncMasters(): array
+    {
+        $db = DB::connection('hris_owner');
+        $out = [];
+        foreach ($this->masters() as $name => $rows) {
+            $c = $this->schema->collection($name);
+            if ($c === null || isset(config('hris.salary_masters')[$name])) {
+                continue;
+            }
+            $keep = array_flip([...($c['key'] ?? []), ...(self::KEEP[$name] ?? [])]);
+            $have = $db->table('master_records')->where('collection', $name)->get()->keyBy(fn ($r) => mb_strtolower($r->record_key));
+            foreach ($rows as $r) {
+                $key = implode('|', array_map(fn ($k) => (string) ($r[$k] ?? ''), $c['key']));
+                $m = $have[mb_strtolower($key)] ?? null;
+                if ($m === null) {
+                    continue;
+                }
+                $data = json_decode((string) $m->data, true) ?: [];
+                $new = $data;
+                foreach ($c['fields'] as $f => $def) {
+                    if (isset($keep[$f]) || ! array_key_exists($f, $r)) {
+                        continue;
+                    }
+                    $v = is_array($r[$f]) ? $r[$f] : trim((string) $r[$f]);
+                    $v = match ($def['type'] ?? 'text') {
+                        'bool' => $v === '' ? '' : (in_array(mb_strtolower((string) $v), ['1', 'yes', 'y', 'true'], true) ? 'Yes' : 'No'),
+                        'date' => $v === '' ? '' : substr((string) $v, 0, 10),
+                        'num', 'money', 'pct' => $v === '' ? '' : (is_numeric($v) ? $v + 0 : $v),
+                        default => $v,
+                    };
+                    $old = $data[$f] ?? '';
+                    $same = is_numeric($old) && is_numeric($v) ? (float) $old == (float) $v : (string) (is_array($old) ? json_encode($old) : $old) === (string) (is_array($v) ? json_encode($v) : $v);
+                    if (! $same) {
+                        $new[$f] = $v;
+                    }
+                }
+                $label = $c['name'] !== null && ($r[$c['name']] ?? '') !== '' ? mb_substr((string) $r[$c['name']], 0, 255) : $m->name;
+                $status = in_array('Inactive', [$r['aktif'] ?? '', $r['status'] ?? ''], true) ? 'Inactive' : (isset($r['aktif']) || isset($r['status']) ? 'Active' : $m->status);
+                if ($new !== $data || $label !== $m->name || $status !== $m->status) {
+                    $db->table('master_records')->where('id', $m->id)->update(['data' => json_encode((object) $new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        'name' => $label, 'status' => $status, 'version' => $m->version + 1, 'updated_at' => HrisTime::now()]);
+                    $out[$name] = ($out[$name] ?? 0) + 1;
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /** criteria of the old HRIS (table;table) => the criteria of HRIS; a criterion HRIS does not know keeps its old name (it never matches) */
+    private const CRITERIA = ['mst_tingkat_jabatan' => 'Job Level', 'mst_lokasi' => 'Location', 'mst_posisi' => 'Position', 'mst_tipe_karyawan' => 'Employee Type',
+        'mst_tipe_karyawan_after' => 'Employee Type', 'mst_lokasi_grup' => 'Location Group', 'mst_department' => 'Department', 'mst_perusahaan' => 'Company',
+        'mst_tipe_lokasi' => 'Location Type', 'mst_unit_bisnis' => 'Business Unit'];
+
+    /**
+     * Settings that the backup has and port 3200 keeps in its own form: Salary by Criteria (mst_kriteria_gaji + detail), Minimum Wage
+     * (mst_umr) and Company NPWP (mst_npwp_perusahaan). The user, 07-12-2026: the masters and setup of 3300 are those of the backup.
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function settings(): array
+    {
+        $P = self::OLD.'payroll_2026';
+        $yes = fn ($v) => (string) $v === '1' ? 'Yes' : 'No';
+        $item = $this->old()->table("$P.mst_komponen_gaji")->pluck('nama', 'kode');
+        $sched = $this->old()->table("$P.trn_jadwal_gaji")->where('tanggal_akhir', '>=', self::FROM)->groupBy('kode_komponen_gaji')->selectRaw('kode_komponen_gaji k, count(*) n')->pluck('n', 'k')->all();
+        $detail = $this->old()->table("$P.mst_kriteria_gaji_detail")->where('aktif', 1)->orderBy('id')->get()->groupBy('id_kriteria_gaji');
+        $out = ['/kriteria_gaji' => [], '/umr' => [], '/npwp_perusahaan' => [], '/template_gaji' => []];
+        foreach ($this->old()->table("$P.mst_template_gaji")->orderBy('kode')->get() as $t) {
+            $codes = $this->old()->table("$P.mst_template_gaji_detail")->where('kode_template_gaji', $t->kode)->orderBy('kode_komponen_gaji')->pluck('kode_komponen_gaji')->all();
+            $out['/template_gaji'][] = ['kode' => $t->kode, 'nama' => (string) $t->nama, 'kode_perusahaan' => '', 'nama_perusahaan' => 'All companies', 'tpl_items' => implode(',', $codes),
+                'tpl_items_txt' => implode(', ', array_map(fn ($c) => (string) ($item[$c] ?? $c), $codes)), 'aktif' => (string) $t->aktif === '0' ? 'Inactive' : 'Active'];
+        }
+        foreach ($this->old()->table("$P.mst_kriteria_gaji")->orderBy('id')->get() as $k) {
+            // the point of hire condition (trn_poh!=mst_lokasi) has no value in the detail: it is not a criterion here
+            $parts = array_values(array_filter(explode(';', $k->tabel_referensi), fn ($t) => ! str_contains($t, '!=')));
+            $poh = str_contains($k->tabel_referensi, 'trn_poh!=');
+            $amounts = [];
+            foreach ($detail[$k->id] ?? [] as $d) {
+                $v = explode(';', (string) $d->nilai);
+                $amounts[] = ['v' => array_slice($v, count($v) - count($parts)), 'upah' => (int) $d->upah];
+            }
+            $out['/kriteria_gaji'][] = ['kode' => $k->kode_komponen_gaji, 'komponen_gaji' => (string) ($item[$k->kode_komponen_gaji] ?? ''),
+                'kriteria' => ($poh ? 'POH ≠ Location + ' : '').implode(' + ', array_map(fn ($t) => self::CRITERIA[$t] ?? $t, $parts)), 'lokasi_dasar' => 'Work Location',
+                // paid by schedule only when the old HRIS made schedules for it (I10, I17, I63); I13 has the flag but is paid by the criteria every month
+                'start_date' => (string) $k->tanggal_awal, 'end_date' => (string) ($k->tanggal_akhir ?? ''), 'prorate' => $yes($k->prorate),
+                // the old HRIS pays a criteria item only from the salary decision (SK): in the SK = paid at its amount, else not paid
+                'dari_sk' => 'Yes',
+                'jadwal' => $yes($k->is_schedule && ($sched[$k->kode_komponen_gaji] ?? 0) >= 10),
+                'amounts' => json_encode($amounts, JSON_UNESCAPED_UNICODE), 'amount_txt' => count($amounts).' amounts', 'aktif' => (string) $k->aktif === '0' ? 'Inactive' : 'Active'];
+        }
+        $city = $this->old()->table(self::OLD.'hr_master_2026.mst_kota')->pluck('nama', 'kode');
+        foreach ($this->old()->table("$P.mst_umr")->orderBy('id')->get() as $u) {
+            $out['/umr'][] = ['kode_kota' => $u->kode_kota, 'nama_kota' => (string) ($city[$u->kode_kota] ?? ''), 'start_date' => (string) $u->tanggal_efektif,
+                'upah' => (int) $u->upah, 'tahun' => (int) substr((string) $u->tanggal_efektif, 0, 4), 'aktif' => (string) $u->aktif === '0' ? 'Inactive' : 'Active'];
+        }
+        $kpp = $this->old()->table("$P.mst_kpp")->pluck('nama', 'kode');
+        foreach ($this->old()->table("$P.mst_npwp_perusahaan")->orderBy('id')->get() as $n) {
+            $out['/npwp_perusahaan'][] = ['kode_kpp' => $n->kode_kpp, 'nama_kpp' => (string) ($kpp[$n->kode_kpp] ?? ''), 'id_npwp' => str_pad((string) $n->id, 4, '0', STR_PAD_LEFT),
+                'npwp' => (string) $n->npwp, 'npwp_coretax' => (string) $n->npwp_coretax, 'registration_date' => (string) ($n->tanggal_registrasi ?? ''),
+                'nik_penganggung_jawab' => (string) $n->nik_penanggung_jawab, 'nama_penganggung_jawab' => (string) $n->nama_penanggung_jawab,
+                'aktif' => (string) $n->aktif === '0' ? 'Inactive' : 'Active'];
+        }
+
+        return $out;
+    }
+
+    /** @return array<string, int> */
+    public function replaceSettings(): array
+    {
+        $lists = $this->settings();
+        DB::connection('hris_owner')->table('master_records')->whereIn('collection', array_keys($lists))->delete();
+
+        return $this->import->addMasters($lists);
+    }
+
+    /** the national holidays of 2026 stay: the old HRIS has none in trn_hari_libur, the leave and attendance need them */
+    private const KEEP_EXTRA = ['/trn_hari_libur'];
+
+    /**
+     * Masters that port 3200 had (tests and its own codes, e.g. cities CT0001-CT0197) and the backup does not: removed, so a
+     * master list of 3300 is the one of the backup (the user, 07-12-2026). Only collections that have an old table.
+     * @return array<string, int>
+     */
+    public function dropExtras(): array
+    {
+        $db = DB::connection('hris_owner');
+        $out = [];
+        foreach ($this->masters() as $name => $rows) {
+            $c = $this->schema->collection($name);
+            if ($c === null || in_array($name, self::KEEP_EXTRA, true)) {
+                continue;
+            }
+            $old = [];
+            foreach ($rows as $r) {
+                $old[mb_strtolower(implode('|', array_map(fn ($k) => (string) ($r[$k] ?? ''), $c['key'])))] = 1;
+            }
+            $gone = $db->table('master_records')->where('collection', $name)->get(['id', 'record_key'])->filter(fn ($m) => ! isset($old[mb_strtolower($m->record_key)]))->pluck('id');
+            foreach ($gone->chunk(500) as $ids) {
+                $db->table('master_records')->whereIn('id', $ids->all())->delete();
+            }
+            if ($gone->isNotEmpty()) {
+                $out[$name] = $gone->count();
+            }
+        }
+
+        return $out;
+    }
+
+    private function table(string $name): ?string
+    {
+        $n = ltrim($name, '/');
+        $try = isset(self::TABLES[$name]) ? [self::TABLES[$name]] : (str_starts_with($n, 'trn_') ? ["hr_transaksi_2026.$n", "payroll_2026.$n"] : ["hr_master_2026.mst_$n", "payroll_2026.mst_$n"]);
+        foreach ($try as $t) {
+            [$db, $tb] = explode('.', $t);
+            if ($this->old()->selectOne('SELECT 1 AS x FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [self::OLD.$db, $tb])) {
+                return self::OLD.$t;
+            }
+        }
+
+        return null;
+    }
+
+    // -------------------------------------------------------------------------------------------------------------- employees
+
+    private function people(): array
+    {
+        $H = self::OLD.'hr_master_2026';
+        $T = self::OLD.'hr_transaksi_2026';
+        $P = self::OLD.'payroll_2026';
+        $o = $this->old();
+        $today = substr(HrisTime::now(), 0, 10);
+        $bio = $o->table("$H.mst_biodata")->where(fn ($q) => $q->whereNull('tanggal_resign')->orWhere('tanggal_resign', '>=', self::FROM))->orderBy('nik')->get();
+        $in = array_flip($bio->pluck('nik')->map(fn ($v) => (string) $v)->all());
+        $mine = fn ($rows) => collect($rows)->filter(fn ($r) => isset($in[(string) $r->nik]))->groupBy(fn ($r) => (string) $r->nik);
+
+        // places and jobs of the old ids
+        $detail = $o->table("$T.trn_detail_perusahaan")->get()->keyBy('id');
+        $dept = $o->table("$T.trn_department")->get()->keyBy('id');
+        $pos = $o->table("$T.trn_posisi")->get()->keyBy('id');
+        $job = fn ($id) => ($p = $pos[$id] ?? null) ? ['kode_posisi' => (string) $p->kode_posisi, 'kode_department' => (string) ($dept[$p->id_trn_department]->kode_department ?? '')] : ['kode_posisi' => '', 'kode_department' => ''];
+        $place = fn ($id) => ($d = $detail[$id] ?? null) ? ['kode_perusahaan' => (string) $d->kode_perusahaan, 'kode_lokasi' => (string) $d->kode_lokasi] : ['kode_perusahaan' => '', 'kode_lokasi' => ''];
+        $latest = fn ($rows) => collect($rows)->sortBy(fn ($r) => [$r->tanggal_awal ?? $r->tanggal_efektif ?? "", $r->id])->last();
+        $hist = [];
+        foreach (['dp' => 'trn_riwayat_detail_perusahaan', 'pos' => 'trn_riwayat_posisi', 'lvl' => 'trn_riwayat_tingkat_jabatan', 'type' => 'trn_riwayat_tipe_karyawan'] as $k => $t) {
+            $hist[$k] = $mine($o->table("$T.$t")->get());
+        }
+        $term = $mine($o->table("$T.trn_terminasi")->whereNotNull('approved_at')->whereNull('canceled_at')->whereNull('rejected_at')->get());
+        $poh = $mine($o->table("$T.trn_poh")->get());
+        $nation = $o->table("$H.mst_negara")->pluck('nama', 'kode')->all();
+        $sk = $this->decisions($mine);
+
+        $b = ['/personal_data_center' => [], '__x' => []];
+        foreach ($bio as $e) {
+            $n = (string) $e->nik;
+            $dp = $latest($hist['dp'][$n] ?? []);
+            $ps = $latest($hist['pos'][$n] ?? []);
+            $lv = $latest($hist['lvl'][$n] ?? []);
+            $tp = $latest($hist['type'][$n] ?? []);
+            $at = $dp ? $place($dp->id_detail_perusahaan) : ['kode_perusahaan' => '', 'kode_lokasi' => ''];
+            $jb = $ps ? $job($ps->id_posisi) : ['kode_posisi' => '', 'kode_department' => ''];
+            $t = collect($term[$n] ?? [])->sortBy('tanggal_efektif')->last();
+            $resign = $this->d($e->tanggal_resign);
+            $b['/personal_data_center'][] = ['id' => $n, 'nik' => $n, 'nama' => (string) $e->nama, 'status' => ($resign === null || $resign >= $today) ? 'Active' : 'Inactive',
+                'kode_perusahaan' => $at['kode_perusahaan'], 'kode_lokasi_fisik' => $at['kode_lokasi'], 'kode_lokasi_payroll' => $at['kode_lokasi'],
+                'kode_department' => $jb['kode_department'], 'kode_posisi' => $jb['kode_posisi'], 'kode_tingkat_jabatan' => (string) ($lv->kode_tingkat_jabatan ?? ''),
+                'kode_tipe_karyawan' => (string) ($tp->kode_tipe_karyawan ?? ''), 'tanggal_bergabung' => $this->d($e->tanggal_bergabung), 'tanggal_awal' => $this->d($tp->tanggal_awal ?? null) ?? '',
+                'kontrak_awal' => ($tp->tanggal_akhir_kontrak ?? null) ? $this->d($tp->tanggal_awal) : '', 'kontrak_akhir' => $this->d($tp->tanggal_akhir_kontrak ?? null) ?? '',
+                'tanggal_resign' => $resign ?? '', 'kode_terminasi' => (string) ($t->kode_terminasi ?? ''), 'poh' => (string) ($latest($poh[$n] ?? [])->kode_provinsi ?? ''),
+                'jenis_kelamin' => match ((string) $e->jenis_kelamin) { 'L' => 'Male', 'P' => 'Female', default => '' }, 'tanggal_lahir' => $this->d($e->tanggal_lahir) ?? '',
+                'tempat_lahir' => (string) $e->tempat_lahir, 'kode_status_pernikahan' => (string) $e->kode_status_pernikahan, 'kode_agama' => (string) $e->kode_agama,
+                'kode_etnis' => (string) $e->kode_etnis, 'kewarganegaraan' => (string) ($nation[$e->kewarganegaraan] ?? ''), 'tenaga_asing' => ($e->kewarganegaraan && $e->kewarganegaraan !== 'INA') ? 'Yes' : 'No',
+                'email_kantor' => (string) $e->email_kantor, 'email_pribadi' => (string) $e->email_pribadi, 'no_telp_1' => (string) $e->no_telp_01, 'no_telp_2' => (string) $e->no_telp_02,
+                'alamat_ktp' => (string) $e->alamat_ktp, 'alamat_domisili' => (string) $e->alamat_domisili, 'npwp' => (string) $e->nomor_npwp, 'upah' => $sk['opening'][$n] ?? '',
+                'created_at' => $this->d($e->created_at) ?? '', 'created_by' => 'Migration'];
+        }
+        $this->profiles($b, $mine);
+        $b['/trn_personal_salary'] = $sk['rows'];
+        $this->movements($b, $mine, $place, $job);
+        foreach ($term as $n => $rows) {
+            foreach ($rows as $r) {
+                if ($this->d($r->tanggal_efektif) >= self::FROM) {
+                    $b['/employee_termination'][] = ['id' => 'trm'.$r->id, 'nik' => $n, 'no_trm' => (string) $r->no_terminasi, 'kode_terminasi' => (string) $r->kode_terminasi,
+                        'tanggal_efektif' => $this->d($r->tanggal_efektif), 'tanggal_pengajuan' => $this->d($r->created_at) ?? '', 'proporsional_payroll' => $r->proporsional_payroll ? 'Yes' : 'No',
+                        'deskripsi' => (string) $r->deskripsi, 'status' => 'Posted', 'approved_at' => (string) $r->approved_at, 'posted_at' => (string) $r->approved_at, 'created_by' => 'Migration'];
+                }
+            }
+        }
+        foreach ($mine($o->table("$P.trn_penyesuaian_gaji")->where('tanggal_periode', '>=', self::FROM)->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                // an upload of 0 counts: it stops the amount of the salary decision for that month (e.g. Premi Muatan 0)
+                $b['/ScreenSalaryAdjustment'][] = ['id' => 'adj'.$r->id, 'nik' => $n, 'periode' => substr((string) $r->tanggal_periode, 0, 7), 'kode_komponen_gaji' => (string) $r->kode_komponen_gaji,
+                    'upah' => Q::text((string) $r->upah), 'deskripsi' => (string) $r->deskripsi, 'status' => 'Posted', 'posted_at' => (string) $r->created_at, 'created_by' => 'Migration'];
+            }
+        }
+        $this->loans($b, $mine);
+        $this->schedules($b, $mine);
+        $this->violations($b, $mine);
+        $this->assignments($b, $mine, $place);
+        $b['payruns'] = $this->payroll($in, $place, $job);
+        // HRIS keeps one number per transaction; the old HRIS gave one number to a mass decision of many employees: the
+        // second and later get the employee ID after the number
+        foreach (['/trn_personal_salary' => 'no_surat', '/employee_movement' => 'no_pcn', '/employee_termination' => 'no_trm', '/employee_loan' => 'no_loan', '/salary_by_schedule' => 'nomor', '/trn_pelanggaran' => 'nomor_pelanggaran'] as $list => $k) {
+            $seen = [];
+            foreach ($b[$list] ?? [] as $i => $r) {
+                $no = mb_strtolower(trim((string) ($r[$k] ?? '')));
+                if ($no === '') {
+                    continue;
+                }
+                $new = trim((string) $r[$k]);
+                for ($x = 1; isset($seen[$no]); $x++) {
+                    $new = mb_substr(trim((string) $r[$k]), 0, 80).'/'.$r['nik'].($x > 1 ? '-'.$x : '');
+                    $no = mb_strtolower($new);
+                }
+                $b[$list][$i][$k] = $new;
+                $seen[$no] = 1;
+            }
+        }
+
+        return $b;
+    }
+
+    /**
+     * Salary decisions. The old HRIS lists per decision only the items that change; an item keeps its amount until a later
+     * decision changes it. Each decision here has every item in force (as HRIS keeps them). The decisions before 2025 are
+     * joined into one: the salary in force on 1 January 2025.
+     */
+    private function decisions(callable $mine): array
+    {
+        $P = self::OLD.'payroll_2026';
+        $tpl = $this->old()->table("$P.trn_template_gaji")->get()->keyBy('id');
+        $lines = $this->old()->table("$P.trn_komponen_gaji")->orderBy('tanggal_efektif')->orderBy('id')->get()
+            ->map(fn ($l) => (object) (['nik' => (string) ($tpl[$l->id_trn_template_gaji]->nik ?? ''), 'tpl' => (string) ($tpl[$l->id_trn_template_gaji]->kode_template_gaji ?? '')] + (array) $l));
+        $rows = [];
+        $opening = [];
+        foreach ($mine($lines) as $n => $list) {
+            $now = [];
+            $by = collect($list)->groupBy(fn ($l) => $this->d($l->tanggal_efektif));
+            $before = null;
+            foreach ($by as $date => $ls) {
+                $old = $now;
+                // a salary decision of the old HRIS is the whole package: an item that the newest decision does not list has stopped
+                // (e.g. a special allowance of 2011, the basic salary of a commissioner who now has an honorarium) - the payroll of 2026 shows it
+                $now = [];
+                foreach ($ls as $l) {
+                    $now[(string) $l->kode_komponen_gaji] = Q::text((string) $l->upah);
+                }
+                $now = array_filter($now, fn ($v) => ! Q::zero($v));
+                $row = fn (string $at, array $was) => ['id' => 'sk'.$ls[0]->id, 'nik' => $n, 'no_surat' => (string) $ls[0]->nomor_surat, 'tanggal_efektif' => $at,
+                    'deskripsi' => (string) ($ls[0]->deskripsi ?? ''), 'salary_tpl' => $ls[0]->tpl, 'upah_lama' => $was['I01'] ?? '', 'upah_baru' => $now['I01'] ?? '',
+                    'sk_items' => array_diff_key($now, ['I01' => 1]) + array_map(fn () => '0', array_diff_key($was, $now, ['I01' => 1])), 'status' => 'Posted', 'posted_at' => (string) ($ls[0]->created_at ?? '') ?: $at.' 00:00',
+                    // the decision date is the day the old HRIS made it, not the day of the import
+                    'created_at' => (string) ($ls[0]->created_at ?? ''), 'created_by' => 'Migration'];
+                if ($date < self::FROM) {
+                    $before = $row($date, $old);
+                } else {
+                    if ($before !== null) {
+                        $rows[] = $before;
+                        $before = null;
+                    }
+                    $rows[] = $row($date, $old);
+                }
+            }
+            if ($before !== null) {
+                $rows[] = $before;
+            }
+            $opening[$n] = $now['I01'] ?? '';
+        }
+
+        return ['rows' => $rows, 'opening' => $opening];
+    }
+
+    private function profiles(array &$b, callable $mine): void
+    {
+        $H = self::OLD.'hr_master_2026';
+        $T = self::OLD.'hr_transaksi_2026';
+        $inst = $this->old()->table("$H.mst_institusi_pendidikan")->pluck('nama', 'kode')->all();
+        $major = $this->old()->table("$H.mst_jurusan_pendidikan")->pluck('nama', 'kode')->all();
+        $yn = fn ($v) => $v ? 'Yes' : 'No';
+        $sex = fn ($v) => match ((string) $v) { 'L' => 'Male', 'P' => 'Female', default => '' };
+        foreach ($mine($this->old()->table("$T.trn_keluarga")->orderBy('id')->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                $b['__x'][$n]['family'][] = ['rel' => (string) $r->relasi, 'nama' => (string) $r->nama_keluarga, 'jk' => $sex($r->jenis_kelamin), 'tgl' => $this->d($r->tanggal_lahir) ?? '',
+                    'hidup' => $yn($r->hidup), 'kerja' => $r->is_working ? 'Yes' : '', 'siswa' => $yn($r->is_student)];
+            }
+        }
+        foreach ($mine($this->old()->table("$T.trn_pendidikan")->orderBy('id')->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                $b['__x'][$n]['education'][] = ['tipe' => 'Formal', 'jenjang' => (string) $r->tingkat_pendidikan, 'jurusan' => (string) ($major[$r->kode_jurusan_pendidikan] ?? ''),
+                    'inst' => (string) ($inst[$r->kode_institusi] ?? $r->kode_institusi ?? ''), 'mulai_th' => (string) ($r->tahun_mulai ?? ''), 'lulus' => (string) ($r->tahun_akhir ?? ''),
+                    'ipk' => (string) ($r->gpa_score ?? $r->nilai ?? ''), 'terakhir' => $yn($r->is_last_education)];
+            }
+        }
+        foreach ($mine($this->old()->table("$T.trn_kartu_tanda_pengenal")->orderBy('id')->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                if ((string) $r->nomor_kartu !== '') {
+                    $b['__x'][$n]['idcard'][] = ['tipe' => (string) $r->tipe_kartu, 'no' => (string) $r->nomor_kartu, 'exp' => $this->d($r->tanggal_kadaluarsa) ?? '', 'seumur' => $r->tanggal_kadaluarsa ? 'No' : 'Yes'];
+                }
+            }
+        }
+        foreach ($mine($this->old()->table("$T.trn_pengalaman_kerja")->orderBy('id')->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                $b['__x'][$n]['jobexp'][] = ['pers' => (string) $r->nama_perusahaan, 'jab' => (string) $r->nama_jabatan, 'mulai' => $this->d($r->tanggal_awal) ?? '', 'akhir' => $this->d($r->tanggal_akhir) ?? ''];
+            }
+        }
+    }
+
+    private function movements(array &$b, callable $mine, callable $place, callable $job): void
+    {
+        $T = self::OLD.'hr_transaksi_2026';
+        foreach ($mine($this->old()->table("$T.trn_pcn")->whereNotNull('approved_at')->whereNull('canceled_at')->where('tanggal_efektif', '>=', self::FROM)->orderBy('id')->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                $at = $place($r->id_detail_perusahaan);
+                $jb = $job($r->id_posisi);
+                $b['/employee_movement'][] = ['id' => 'pcn'.$r->id, 'nik' => $n, 'no_pcn' => (string) $r->no_pcn, 'tipe_pcn' => (string) $r->tipe_pcn, 'tanggal_efektif' => $this->d($r->tanggal_efektif),
+                    'tanggal_awal_lokasi_fisik' => $this->d($r->tanggal_lokasi_fisik) ?? '', 'after_company' => $at['kode_perusahaan'], 'after_location' => $at['kode_lokasi'],
+                    'after_payroll_location' => $at['kode_lokasi'], 'after_department' => $jb['kode_department'], 'after' => $jb['kode_posisi'], 'after_level' => (string) $r->kode_tingkat_jabatan,
+                    'after_type' => (string) $r->kode_tipe_karyawan, 'kontrak_mulai' => $this->d($r->kontrak_awal) ?? '', 'kontrak_selesai' => $this->d($r->kontrak_akhir) ?? '',
+                    'acting_selesai' => $this->d($r->acting_sampai) ?? '', 'deskripsi' => (string) $r->deskripsi, 'status' => 'Posted', 'approved_at' => (string) $r->approved_at,
+                    'posted_at' => (string) $r->approved_at, 'created_by' => 'Migration'];
+            }
+        }
+    }
+
+    /** loans that still had installments in 2025 or later */
+    private function loans(array &$b, callable $mine): void
+    {
+        $P = self::OLD.'payroll_2026';
+        $rows = $this->old()->table("$P.trn_pinjaman")->whereNotNull('approved_at')->whereNull('rejected_at')->whereNull('canceled_at')->get()
+            ->filter(fn ($r) => (int) $r->tenor > 0 && date('Y-m-d', strtotime($this->d($r->tanggal_efektif).' +'.((int) $r->tenor - 1).' months')) >= self::FROM);
+        foreach ($mine($rows) as $n => $list) {
+            foreach ($list as $r) {
+                $b['/employee_loan'][] = ['id' => 'loan'.$r->id, 'nik' => $n, 'no_loan' => (string) $r->nomor_pinjaman, 'loan_type' => (string) $r->kode_tipe_pinjaman,
+                    'handover_date' => $this->d($r->tanggal_diserahkan) ?? '', 'effective_date' => $this->d($r->tanggal_efektif), 'total' => Q::text((string) $r->harga), 'tenor' => (string) (int) $r->tenor,
+                    'amount_per_month' => Q::text(Q::round(Q::div((string) $r->harga, (int) $r->tenor))), 'eliminated' => $this->d($r->tanggal_eliminasi) ?? '',
+                    'elim_reason' => (string) ($r->eliminated_reason ?? ''), 'status' => 'Posted', 'approved_at' => (string) $r->approved_at, 'posted_at' => (string) $r->approved_at, 'created_by' => 'Migration'];
+            }
+        }
+    }
+
+    /** Salary by Schedule (trn_jadwal_gaji) still running in 2026: approved, not rejected; an eliminated one ends the day before */
+    private function schedules(array &$b, callable $mine): void
+    {
+        $P = self::OLD.'payroll_2026';
+        $rows = $this->old()->table("$P.trn_jadwal_gaji")->whereNotNull('approved_at')->whereNull('rejected_at')->where('tanggal_akhir', '>=', self::FROM)
+            ->where(fn ($q) => $q->whereNull('tanggal_eliminasi')->orWhere('tanggal_eliminasi', '>', self::FROM))->orderBy('id')->get();
+        foreach ($mine($rows) as $n => $list) {
+            foreach ($list as $r) {
+                $end = $this->d($r->tanggal_akhir);
+                if (($e = $this->d($r->tanggal_eliminasi)) !== null) {
+                    $end = min($end, date('Y-m-d', strtotime($e.' -1 day')));
+                }
+                $b['/salary_by_schedule'][] = ['id' => 'sch'.$r->id, 'nik' => $n, 'nomor' => (string) $r->nomor, 'kode_komponen_gaji' => (string) $r->kode_komponen_gaji,
+                    'tanggal_awal' => $this->d($r->tanggal_awal), 'tanggal_akhir' => $end, 'interval_per_periode' => (string) (int) $r->interval_per_periode,
+                    'upah_per_periode' => Q::text((string) $r->upah_per_periode), 'deskripsi' => (string) ($r->deskripsi ?? ''), 'status' => 'Posted',
+                    'approved_at' => (string) $r->approved_at, 'posted_at' => (string) $r->approved_at, 'created_at' => (string) ($r->created_at ?? ''), 'created_by' => 'Migration'];
+            }
+        }
+    }
+
+    /** warnings (trn_pelanggaran) of 2026: approved, not rejected or canceled */
+    private function violations(array &$b, callable $mine): void
+    {
+        $H = self::OLD.'hr_master_2026';
+        $T = self::OLD.'hr_transaksi_2026';
+        $det = $this->old()->table("$H.mst_tingkat_peringatan_detail")->get()->keyBy('id');
+        $months = $this->old()->table("$H.mst_tingkat_peringatan")->get()->keyBy('kode');
+        $rows = $this->old()->table("$T.trn_pelanggaran")->whereNotNull('approved_at')->whereNull('rejected_at')->whereNull('canceled_at')->where('tanggal_mulai', '>=', self::FROM)->orderBy('id')->get();
+        foreach ($mine($rows) as $n => $list) {
+            foreach ($list as $r) {
+                $d = $det[$r->id_tingkat_peringatan_detail] ?? null;
+                $lvl = (string) ($d->kode_tingkat_peringatan ?? '');
+                $m = (int) ($months[$lvl]->period_month ?? $months[$lvl]->periode_bulan ?? 0);
+                $b['/trn_pelanggaran'][] = ['id' => 'vio'.$r->id, 'nik' => $n, 'nomor_pelanggaran' => (string) $r->nomor_pelanggaran, 'kode_peringatan' => $lvl,
+                    'kode_pelanggaran' => (string) ($d->kode_pelanggaran ?? ''), 'tanggal_peringatan' => $this->d($r->tanggal_peringatan) ?? $this->d($r->tanggal_mulai),
+                    'tanggal_mulai' => $this->d($r->tanggal_mulai), 'tanggal_akhir' => $m > 0 ? date('Y-m-d', strtotime($this->d($r->tanggal_mulai)." +$m months -1 day")) : '',
+                    'catatan' => (string) ($r->catatan ?? ''), 'status' => 'Posted', 'approved_at' => (string) $r->approved_at, 'posted_at' => (string) $r->approved_at,
+                    'created_at' => (string) ($r->created_at ?? ''), 'created_by' => 'Migration'];
+            }
+        }
+    }
+
+    private function assignments(array &$b, callable $mine, callable $place): void
+    {
+        $T = self::OLD.'hr_transaksi_2026';
+        $P = self::OLD.'payroll_2026';
+        $o = $this->old();
+        $live = fn ($q, string $to = 'tanggal_akhir') => $q->where(fn ($w) => $w->whereNull($to)->orWhere($to, '>=', self::FROM));
+        foreach ($mine($live($o->table("$P.trn_ptkp"))->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                $b['/employee_ptkp'][] = ['id' => $r->id, 'nik' => $n, 'mapped_ptkp_type' => (string) $r->kode_tipe_ptkp, 'start_date' => $this->d($r->tanggal_awal) ?? ''];
+            }
+        }
+        foreach ($mine($live($o->table("$P.trn_kpp"))->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                $b['/employee_kpp'][] = ['id' => $r->id, 'nik' => $n, 'mapped_kpp' => (string) $r->kode_kpp, 'start_date' => $this->d($r->tanggal_awal) ?? ''];
+            }
+        }
+        $pph = $o->table("$P.mst_template_pph")->pluck('nama', 'id')->all();
+        foreach ($mine($o->table("$P.trn_template_pph")->get()) as $n => $rows) {
+            foreach ($this->inForce($rows, 'tanggal_efektif') as $r) {
+                $b['/employee_template_pph'][] = ['id' => $r->id, 'nik' => $n, 'mapped_pph_template' => (string) ($pph[$r->id_template_pph] ?? ''), 'effective_date' => $this->d($r->tanggal_efektif) ?? ''];
+            }
+        }
+        foreach ($mine($o->table("$P.trn_template_gaji")->get()) as $n => $rows) {
+            foreach ($this->inForce($rows, 'tanggal_efektif') as $r) {
+                $b['/employee_template_gaji'][] = ['id' => $r->id, 'nik' => $n, 'template_code' => (string) $r->kode_template_gaji, 'effective_date' => $this->d($r->tanggal_efektif) ?? ''];
+            }
+        }
+        foreach ($mine($live($o->table("$T.trn_riwayat_detail_perusahaan"))->get()) as $n => $rows) {
+            foreach (collect($rows)->sortBy('tanggal_awal') as $r) {
+                $b['/employee_location_history'][] = ['id' => $r->id, 'nik' => $n, 'kode_lokasi_fisik' => $place($r->id_detail_perusahaan)['kode_lokasi'], 'tanggal_mulai' => $this->d($r->tanggal_awal) ?? ''];
+            }
+        }
+        foreach (['kes' => ['/employee_bpjs_kesehatan', 'mapped_bpjs_kesehatan_template', 'bu'], 'tk' => ['/employee_bpjs_tk', 'mapped_bpjs_tk', 'mapped_npp']] as $k => [$list, $code, $reg]) {
+            $npp = $mine($o->table("$P.trn_npp_$k")->get());
+            // BPJS Kesehatan: port 3200 has one template (BK001); the old code BP001 is the same programme
+            $known = DB::connection('hris')->table('master_records')->where('collection', $k === 'kes' ? '/bpjs_kesehatan' : '/bpjs_tk')->pluck('record_key')->all();
+            $fix = fn (string $c) => $k === 'kes' && ! in_array($c, $known, true) && count($known) === 1 ? $known[0] : $c;
+            foreach ($mine($live($o->table("$P.trn_bpjs_$k"))->get()) as $n => $rows) {
+                $u = collect($npp[$n] ?? [])->sortBy('tanggal_awal')->last();
+                foreach ($rows as $r) {
+                    $end = $this->d($r->tanggal_akhir);
+                    $b[$list][] = ['id' => $r->id, 'nik' => $n, $code => $fix((string) ($u->kode_bpjs ?? '')), $reg => (string) ($u->kode_npp ?? ''), 'member_no' => (string) $r->nomor_member,
+                        'membership' => $end !== null && $end < substr(HrisTime::now(), 0, 10) ? 'Inactive' : 'Active', 'membership_date' => $this->d($r->tanggal_membership) ?? '', 'end_of_membership' => $end ?? ''];
+                }
+            }
+        }
+        foreach ($mine($o->table("$T.trn_bank_karyawan")->where('aktif', 1)->get()) as $n => $rows) {
+            foreach ($rows as $r) {
+                $b['/employee_bank_account'][] = ['id' => $r->id, 'nik' => $n, 'kode_bank' => (string) $r->kode_bank, 'no_rekening' => (string) $r->nomor_akun, 'nama_rekening' => (string) $r->atas_nama,
+                    'tipe_akun' => strtoupper((string) $r->tipe_akun) === 'CASH' ? 'CASH' : 'TAB', 'created_at' => $this->d($r->created_at) ?? ''];
+            }
+        }
+    }
+
+    /** the row in force on 1 January 2025 and the later ones */
+    private function inForce($rows, string $date): array
+    {
+        $rows = collect($rows)->sortBy(fn ($r) => [$r->$date, $r->id])->values();
+        $first = $rows->filter(fn ($r) => $this->d($r->$date) <= self::FROM)->last();
+
+        return $rows->filter(fn ($r) => $r === $first || $this->d($r->$date) > self::FROM)->values()->all();
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- payroll
+
+    /** The posted months with amounts: one run per month, a row per employee, as the history of port 3100 ("before HRIS"). */
+    private function payroll(array $in, callable $place, callable $job): array
+    {
+        $P = self::OLD.'payroll_2026';
+        $H = self::OLD.'hr_master_2026';
+        $names = $this->old()->table("$P.mst_komponen_gaji")->pluck('nama', 'kode')->all();
+        $person = $this->old()->table("$H.mst_biodata")->pluck('nama', 'nik')->all();
+        $ptkp = collect($this->old()->table("$P.trn_ptkp")->orderBy('tanggal_awal')->get())->groupBy(fn ($r) => (string) $r->nik);
+        $runs = [];
+        $mn = DB::connection('hris')->table('master_records')->whereIn('collection', ['/perusahaan', '/lokasi', '/posisi', '/department', '/tingkat_jabatan', '/tipe_karyawan'])
+            ->get(['collection', 'record_key', 'name'])->groupBy('collection')->map(fn ($g) => $g->pluck('name', 'record_key')->all())->all();
+        $nm = fn (string $c, string $k) => (string) ($mn[$c][$k] ?? $k);
+        $months =$this->old()->table("$P.trn_gaji_final as f")->whereNotNull('f.tanggal_posting')->where('f.tanggal_periode', '>=', self::FROM)
+            ->whereExists(fn ($q) => $q->from("$P.trn_gaji_final_detail as d")->whereColumn('d.id_trn_gaji', 'f.id'))
+            ->selectRaw("DISTINCT DATE_FORMAT(f.tanggal_periode, '%Y-%m') AS p")->orderBy('p')->pluck('p');
+        foreach ($months as $p) {
+            $finals = $this->old()->table("$P.trn_gaji_final")->whereNotNull('tanggal_posting')->whereRaw("DATE_FORMAT(tanggal_periode, '%Y-%m') = ?", [$p])->get();
+            $lines = $this->old()->table("$P.trn_gaji_final_detail")->whereIn('id_trn_gaji', $finals->pluck('id'))->get()->groupBy('id_trn_gaji');
+            $rows = [];
+            $posted = '';
+            foreach ($finals as $f) {
+                $n = (string) $f->nik;
+                if (! isset($in[$n]) || ! isset($lines[$f->id])) {
+                    continue;
+                }
+                $amt = [];
+                foreach ($lines[$f->id] as $l) {
+                    $c = (string) $l->kode_komponen_gaji;
+                    $amt[$c] = self::add($amt[$c] ?? '0', Q::text((string) $l->upah));
+                }
+                $g = fn (string $c) => $amt[$c] ?? '0';
+                $comp = [];
+                foreach ($amt as $c => $a) {
+                    if (in_array($c, self::OWN, true) || Q::zero($a)) {
+                        continue;
+                    }
+                    $comp[] = [(string) ($names[$c] ?? $c), $c[0] === 'D' ? self::neg($a) : $a, $c];
+                }
+                // the old HRIS has the full total income (without the non-THP I60 and I62), but for some employees not every income line: the rest is one line, so the
+                // take-home pay is the old one (the user, 07-12-2026)
+                $lined = array_reduce(array_keys($amt), fn ($t, $c) => $c[0] === 'I' && ! in_array($c, ['I60', 'I62'], true) ? self::add($t, $amt[$c]) : $t, '0');
+                if (($f->total_income ?? null) !== null && ! Q::zero($rest = self::sub(Q::text((string) $f->total_income), $lined))) {
+                    $comp[] = ['Selisih Rincian Data Lama', $rest, 'OLD'];
+                }
+                $dLined = array_reduce(array_keys($amt), fn ($t, $c) => $c[0] === 'D' ? self::add($t, $amt[$c]) : $t, '0');
+                if (($f->total_deduction ?? null) !== null && ! Q::zero($restD = self::sub(Q::text((string) $f->total_deduction), $dLined))) {
+                    $comp[] = ['Selisih Potongan Data Lama', self::neg($restD), 'OLD-D'];
+                }
+                $allow = array_reduce($comp, fn ($s, $x) => Q::pos($x[1]) ? self::add($s, $x[1]) : $s, '0');
+                $ded = array_reduce($comp, fn ($s, $x) => Q::pos($x[1]) ? $s : self::sub($s, $x[1]), '0');
+                $gross = self::add($g('I01'), $allow);
+                $tkE = self::add($g('D03'), $g('D08'));
+                $tkC = self::add(self::add($g('I56'), $g('I62')), $g('I60'));
+                $loan = self::add($g('D01'), $g('D02'));
+                $thp = self::sub(self::sub(self::sub(self::sub(self::sub($gross, $g('D06')), $tkE), $g('D04')), $loan), $ded);
+                $bruto = self::add(self::add($gross, $g('I59')), $g('I56'));
+                $tax = collect($ptkp[$n] ?? [])->filter(fn ($r) => $this->d($r->tanggal_awal) <= $p.'-28')->last();
+                $code = (string) ($tax->kode_tipe_ptkp ?? 'TK/0');
+                $calc = ['basic' => $g('I01'), 'comp' => $comp, 'allow' => $allow, 'ded' => $ded, 'gross' => $gross, 'kesE' => $g('D06'), 'kesC' => $g('I59'), 'tkE' => $tkE, 'tkC' => $tkC,
+                    'bruto' => $bruto, 'ptkp' => $code, 'cat' => $this->category($code), 'rate' => Q::zero($bruto) ? '0' : Q::text(round((float) $g('D04') / (float) $bruto * 100, 2)), 'pph' => $g('D04'),
+                    'dt' => false, 'loan' => $loan, 'thp' => $thp, 'nonTax' => '0',
+                    'tk' => ['base' => $g('I01'), 'kb' => '0', 'jb' => '0', 'jkk' => $g('I56'), 'jkm' => '0', 'jhtC' => $g('I62'), 'jhtE' => $g('D03'), 'jpC' => $g('I60'), 'jpE' => $g('D08'), 'kesC' => $g('I59'), 'kesE' => $g('D06')],
+                    'hist' => 'Old HRIS', 'cur' => [], 'old_thp' => Q::text((string) ($f->total_thp ?? ''))];
+                if (! Q::zero($g('I52'))) {
+                    $calc['gu'] = ['m' => 'Gross Up', 'X' => $g('I52'), 'tG' => $g('D04'), 'N' => '0'];
+                }
+                $at = $place($f->id_detail_perusahaan);
+                $jb = $job($f->id_trn_posisi);
+                $posted = max($posted, (string) $this->d($f->tanggal_posting));
+                $rows[] = ['nik' => $n, 'nama' => (string) ($person[$n] ?? ''), 'tanggal_periode' => $this->d($f->tanggal_periode), 'tanggal_bergabung' => $this->d($f->tanggal_bergabung),
+                    'tanggal_resign' => $this->d($f->tanggal_resign) ?? '', 'kode_perusahaan' => $at['kode_perusahaan'], 'kode_lokasi_payroll' => $at['kode_lokasi'], 'kode_lokasi_fisik' => $at['kode_lokasi'],
+                    'kode_posisi' => $jb['kode_posisi'], 'kode_department' => $jb['kode_department'], 'kode_tingkat_jabatan' => (string) $f->kode_tingkat_jabatan, 'kode_tipe_karyawan' => (string) $f->kode_tipe_karyawan,
+                    // the names, as a payroll row of HRIS has them (Salary Analysis groups by them)
+                    'nama_perusahaan' => $nm('/perusahaan', $at['kode_perusahaan']), 'nama_lokasi_payroll' => $nm('/lokasi', $at['kode_lokasi']), 'nama_lokasi_fisik' => $nm('/lokasi', $at['kode_lokasi']),
+                    'nama_posisi' => $nm('/posisi', $jb['kode_posisi']), 'nama_department' => $nm('/department', $jb['kode_department']),
+                    'tingkat_jabatan' => $nm('/tingkat_jabatan', (string) $f->kode_tingkat_jabatan), 'tipe_karyawan' => $nm('/tipe_karyawan', (string) $f->kode_tipe_karyawan),
+                    'upah' => $g('I01'), 'is_posted' => 'Yes', 'tanggal_posting' => $this->d($f->tanggal_posting), 'calc' => $calc];
+            }
+            // a month that was not closed (November 2026: one employee posted) is processed again on port 3300
+            if (count($rows) >= 100) {
+                $runs[] = ['period' => $p, 'status' => 'Paid', 'transfer' => $posted, 'paid' => $posted, 'rows' => $rows, 'source' => 'Old HRIS'];
+            }
+        }
+
+        return $runs;
+    }
+
+    private function category(string $ptkp): string
+    {
+        return match ($ptkp) { 'TK/0', 'TK/1', 'K/0' => 'A', 'TK/2', 'TK/3', 'K/1', 'K/2' => 'B', 'K/3' => 'C', default => 'A' };
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ other
+
+    /** The employees of port 3200 in this copy, with all that belongs to them. Masters, settings and users stay. */
+    private function wipe(): void
+    {
+        $db = DB::connection('hris_owner');
+        if ($db->getDatabaseName() !== 'hris_full') {
+            throw new RuntimeException('Wrong database. Nothing was changed.');
+        }
+        $db->statement('SET FOREIGN_KEY_CHECKS=0');
+        try {
+            foreach (['payroll_payments', 'payroll_result_lines', 'payroll_results', 'payroll_runs', 'statutory_payments', 'employee_loan_changes', 'employee_loans', 'ess_links', 'letter_prints',
+                'transaction_lines', 'transactions', 'leave_entries', 'attendance_days', 'attendance_logs', 'medical_balances', 'medical_generations', 'cost_allocations', 'personal_data_changes',
+                'attachments', 'employee_assignments', 'employee_details', 'employee_bank_accounts', 'form_drafts', 'employees'] as $t) {
+                $db->table($t)->delete();
+            }
+            $db->table('module_records')->whereNotNull('employee_id')->delete();
+            $db->table('module_records')->whereIn('collection', ['payruns', 'legacy:payruns', 'thr', 'leaveBal', 'bpjsPay'])->delete();
+        } finally {
+            $db->statement('SET FOREIGN_KEY_CHECKS=1');
+        }
+    }
+
+    private static function add(mixed ...$v): string
+    {
+        return Q::text(Q::add(...$v));
+    }
+
+    private static function sub(mixed $a, mixed ...$b): string
+    {
+        return Q::text(Q::sub($a, ...$b));
+    }
+
+    private static function neg(mixed $a): string
+    {
+        return Q::text(Q::sub('0', $a));
+    }
+
+    private function old()
+    {
+        return DB::connection('hris_owner');
+    }
+
+    private function d(mixed $v): ?string
+    {
+        return is_string($v) && preg_match('/^\d{4}-\d\d-\d\d/', $v) && ! str_starts_with($v, '0000') ? substr($v, 0, 10) : null;
+    }
+}

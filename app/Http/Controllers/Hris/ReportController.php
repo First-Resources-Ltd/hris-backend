@@ -1,0 +1,159 @@
+<?php
+
+namespace App\Http\Controllers\Hris;
+
+use App\Services\Hris\AccessService;
+use App\Services\Hris\AuditService;
+use App\Services\Hris\EmployeeScope;
+use App\Services\Hris\Payroll\PayrollService;
+use App\Services\Hris\Payroll\Rules;
+use App\Services\Hris\ReportData;
+use App\Services\Hris\SchemaService;
+use App\Services\Hris\SessionService;
+use Illuminate\Http\Request;
+
+/**
+ * Posted payroll for the reports, in the form that the report screens use (payruns and thr of port 3100). The screens
+ * make the reports with the same formulas as port 3100. Only posted results of employees in the data scope are given,
+ * and every request is written in the audit.
+ */
+class ReportController extends HrisController
+{
+    private const NAMES = ['company_code' => '/perusahaan', 'payroll_location_code' => '/lokasi', 'physical_location_code' => '/lokasi', 'department_code' => '/department',
+        'job_title_code' => '/posisi', 'job_level_code' => '/tingkat_jabatan', 'employee_type_code' => '/tipe_karyawan'];
+
+    public function __construct(SessionService $sessions, AuditService $audit, AccessService $access, private EmployeeScope $scope,
+        private SchemaService $schema, private PayrollService $payroll)
+    {
+        parent::__construct($sessions, $audit, $access);
+    }
+
+    public function payroll(Request $request)
+    {
+        $v = $request->validate([
+            'menu' => ['required', 'string', 'max:100'],
+            'from' => ['required', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/'],
+            'to' => ['required', 'regex:/^(19|20)\d{2}-(0[1-9]|1[0-2])$/'],
+            // 1 = also the results that are not posted yet and the lines of the slip, to compare with another payroll before Post (needs Payroll Process)
+            'compare' => ['nullable', 'in:1'],
+        ]);
+        if (! array_key_exists($v['menu'], config('hris_reports'))) {
+            throw new HrisStop(404, 'NOT_FOUND', 'This report is not found.');
+        }
+        if ($v['to'] < $v['from'] || Rules::months($v['from'], $v['to']) > 12) {
+            throw new HrisStop(422, 'PERIOD', 'Use at most 13 months.');
+        }
+        $this->allow($request, $v['menu'], $this->schema->menus($v['menu'])['open']);
+        if (isset($v['compare'])) {
+            $this->allow($request, '/payroll_process', $this->schema->menus('/payroll_process')['open']);
+        }
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($v, $me) {
+            $this->audit->add(['action' => 'Report', 'route' => $v['menu'], 'record' => $v['from'].' - '.$v['to']], $me);
+            $runs = $this->db()->table('payroll_runs')->whereIn('type', ['Salary', 'THR'])->whereBetween('period', [$v['from'], $v['to']])->orderBy('period')->orderBy('code')->get()->keyBy('id');
+            $rows = $this->db()->table('payroll_results as r')->join('employees as e', 'e.id', '=', 'r.employee_id')->whereIn('r.run_id', $runs->keys())->whereIn('r.status', isset($v['compare']) ? ['Posted', 'Processed'] : ['Posted'])
+                ->whereIn('e.id', $this->scope->employees($me)->select('employees.id'))->orderBy('r.id')->get(['r.*', 'e.employee_no', 'e.full_name']);
+            $names = [];
+            foreach (array_unique(self::NAMES) as $collection) {
+                $names[$collection] = $this->db()->table('master_records')->where('collection', $collection)->pluck('name', 'record_key')->all();
+            }
+            $items = $this->db()->table('master_records')->where('collection', '/komponen_gaji')->pluck('name', 'record_key')->all();
+            // the Salary Slip prints the lines of the slip as the payroll saved them (UAT of the user, 04-12-2026)
+            $out = ['payruns' => [], 'thr' => []];
+            foreach ($rows->groupBy('run_id') as $id => $list) {
+                $run = $runs[$id];
+                $salary = $run->type === 'Salary';
+                $entry = ['period' => $run->period, 'status' => $run->status, 'paid' => (string) $run->payment_date, 'transfer' => (string) $run->transfer_date,
+                    'rows' => $list->map(fn ($r) => $salary ? $this->salary($run, $r, $names, $items, isset($v['compare']) || $v['menu'] === '/salary_slip') : $this->thr($run, $r, $names))->all()];
+                if ($salary) {
+                    $out['payruns'][] = $entry;
+                } else {
+                    // one THR run per month, as on port 3100
+                    $at = array_search($run->period, array_column($out['thr'], 'period'), true);
+                    $at === false ? $out['thr'][] = $entry : array_push($out['thr'][$at]['rows'], ...$entry['rows']);
+                }
+            }
+
+            return $out;
+        }));
+    }
+
+    /** The other lists of a report, such as the tax offices or the loans. */
+    public function data(Request $request, ReportData $data)
+    {
+        $menu = $request->validate(['menu' => ['required', 'string', 'max:100']])['menu'];
+        $parts = config('hris_reports')[$menu] ?? throw new HrisStop(404, 'NOT_FOUND', 'This report is not found.');
+        $this->allow($request, $menu, $this->schema->menus($menu)['open']);
+        if (array_intersect(['identity', 'tax_numbers'], $parts)) {
+            $this->allow($request, $menu, $this->schema->menus($menu)['open'], 'Export');
+        }
+        $me = $this->user($request);
+
+        return $this->ok($this->atomic(function () use ($menu, $parts, $data, $me) {
+            $this->audit->add(['action' => 'Report Data', 'route' => $menu, 'record' => $parts ? implode(', ', $parts) : '-'], $me);
+
+            return $data->get($me, $parts);
+        }));
+    }
+
+    /** The details of the employee in that month. An imported result has them as they were saved. */
+    private function row(object $run, object $r, array $names, array $saved): array
+    {
+        $name = fn (string $c) => $r->{$c} === null ? '' : ($names[self::NAMES[$c]][$r->{$c}] ?? $r->{$c});
+        // an imported month may hold a code where the name belongs (UAT 04-12-2026: codes and names mixed): the master name, else the name of the result's code
+        foreach (['nama_department' => 'department_code', 'nama_perusahaan' => 'company_code', 'nama_lokasi_fisik' => 'physical_location_code',
+            'nama_lokasi_payroll' => 'payroll_location_code', 'nama_posisi' => 'job_title_code', 'tingkat_jabatan' => 'job_level_code', 'tipe_karyawan' => 'employee_type_code'] as $f => $c) {
+            $v = $saved[$f] ?? null;
+            if (is_string($v) && $v !== '' && (isset($names[self::NAMES[$c]][$v]) || preg_match('/^[0-9.\-]{4,}$/', $v))) {
+                $saved[$f] = $names[self::NAMES[$c]][$v] ?? $name($c);
+            }
+        }
+
+        return $saved + ['tanggal_posting' => substr((string) $r->posted_at, 0, 10), 'tanggal_periode' => Rules::last($run->period), 'tanggal_bergabung' => (string) $r->join_date,
+            'tanggal_resign' => (string) $r->resign_date, 'kode_perusahaan' => (string) $r->company_code, 'nama_perusahaan' => $name('company_code'),
+            'kode_lokasi_payroll' => (string) $r->payroll_location_code, 'nama_lokasi_payroll' => $name('payroll_location_code'), 'kode_posisi' => (string) $r->job_title_code,
+            'nama_posisi' => $name('job_title_code'), 'nama_department' => $name('department_code'), 'nama_lokasi_fisik' => $name('physical_location_code'),
+            'tingkat_jabatan' => $name('job_level_code'), 'tipe_karyawan' => $name('employee_type_code'), 'kode_tingkat_jabatan' => (string) $r->job_level_code,
+            'kode_tipe_karyawan' => (string) $r->employee_type_code] + ['nik' => $r->employee_no, 'nama' => $r->full_name, 'is_posted' => 'Yes'];
+    }
+
+    private function salary(object $run, object $r, array $names, array $items, bool $slip = false): array
+    {
+        $calc = $this->payroll->totals($r);
+        // the lines of the slip [item, kind, amount] as the slip shows them, to compare with another payroll
+        $lines = $slip ? array_map(fn ($x) => [$x[0], $x[1], (float) (string) $x[2]], \App\Services\Hris\Payroll\PayrollService::slip($run->type, $calc)) : null;
+        $saved = $calc['row'] ?? [];
+        unset($calc['row']);
+        // [name, amount, code]; an imported result already has this form
+        $calc['comp'] = array_map(fn ($c) => isset($c[2]) || ! isset($items[$c[0]]) ? $c : [$items[$c[0]], $c[1], $c[0]], $calc['comp'] ?? []);
+        $calc = $this->numbers($calc);
+
+        return $this->row($run, $r, $names, $saved) + ['upah' => $calc['basic'], 'calc' => $calc] + ($lines === null ? [] : ['slip' => $lines, 'status' => $r->status]);
+    }
+
+    private function thr(object $run, object $r, array $names): array
+    {
+        $t = $this->payroll->totals($r);
+        $saved = $t['row'] ?? ['thr_name' => $t['name'] ?? '', 'nama_grup_tunjangan' => $t['name'] ?? '', 'thr_kode' => $run->code] + array_intersect_key($t, array_flip(['mos', 'days', 'base', 'factor', 'cat', 'rate']));
+
+        return $this->numbers(['upah' => $t['total'], 'pph' => $t['pph'], 'parts' => $t['parts']] + $this->row($run, $r, $names, $saved));
+    }
+
+    /** Amounts as numbers for the screens. Codes and IDs stay text. */
+    private function numbers(array $v): array
+    {
+        $text = ['nik', 'nama', 'cat', 'ptkp', 'thr_kode', 'code', 'kode_perusahaan', 'kode_lokasi_payroll', 'kode_posisi', 'kode_tingkat_jabatan', 'kode_tipe_karyawan', 'hist', 'cnb'];
+        foreach ($v as $k => $x) {
+            if (is_array($x)) {
+                // an item row: only the amount is a number
+                $item = in_array($k, ['comp', 'parts'], true);
+                $v[$k] = $item ? array_map(fn ($c) => array_replace($c, [1 => $c[1] + 0]), $x) : ($k === 'cnb' ? $x : $this->numbers($x));
+            } elseif (is_string($x) && ! in_array($k, $text, true) && ! str_starts_with((string) $k, 'nama') && preg_match('/^-?\d+(\.\d+)?$/', $x)) {
+                $v[$k] = $x + 0;
+            }
+        }
+
+        return $v;
+    }
+}

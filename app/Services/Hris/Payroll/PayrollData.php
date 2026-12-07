@@ -1,0 +1,898 @@
+<?php
+
+namespace App\Services\Hris\Payroll;
+
+use App\Services\Hris\Bridge\EssMedicalPull;
+use App\Services\Hris\ModuleStore;
+use App\Services\Hris\PolicyService;
+use App\Services\Hris\SalaryVault;
+use Brick\Math\BigRational;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+
+/**
+ * Everything the payroll needs, read once for the chosen employees. Only posted transactions count. The job and the
+ * salary are those at the end of the month that is calculated.
+ */
+class PayrollData
+{
+    public Rules $rules;
+
+    public Tax $tax;
+
+    /** @var array<string, array<string, array<string, mixed>>> collection => code => data of the active records */
+    private array $masters = [];
+
+    /** @var array<int, array<string, mixed>> */
+    private array $employees = [];
+
+    /** @var array<string, array<int, array>> kind => employee id => rows */
+    private array $rows = [];
+
+    /** @var array<int, array<string, array>> employee id => month => posted result */
+    private array $results = [];
+
+    /** @var array<int, array<string, array>> */
+    private array $thr = [];
+
+    private array $criteria = [];
+
+    private array $taxPolicy;
+
+    private array $annualRates = [];
+
+    private array $areas;
+
+    private array $areaRates;
+
+    public function __construct(private PolicyService $policies, private SalaryVault $vault, private ModuleStore $modules)
+    {
+    }
+
+    /** @param int[]|null $ids null = everyone @param string $year results of this year are needed for the tax */
+    public function load(?array $ids, string $year): static
+    {
+        $this->rows = $this->results = $this->thr = $this->employees = $this->masters = $this->criteria = $this->annualRates = [];
+        $this->masters();
+        $db = $this->db();
+        foreach ($db->table('employees')->where('employee_no', 'not like', '~%')->when($ids !== null, fn ($q) => $q->whereIn('id', $ids))->orderBy('id')->get() as $e) {
+            $this->employees[$e->id] = [
+                'id' => (int) $e->id, 'no' => $e->employee_no, // a posted termination not in force yet still ends the pay at the resign date (prorate), the user 05-12-2026
+                'active' => $e->employment_status === 'Active' && ($e->resign_date === null || $e->resign_date < $e->join_date), 'join' => $e->join_date, 'start' => $e->start_date, 'resign' => $e->resign_date, 'birth' => $e->birth_date,
+                'foreign' => (bool) $e->is_foreign_worker, 'poh' => (string) $e->point_of_hire_code, 'religion' => (string) $e->religion_code, 'nationality' => (string) $e->nationality_code,
+                'company' => $e->company_code, 'location' => $e->physical_location_code, 'payroll_location' => $e->payroll_location_code, 'department' => $e->department_code,
+                'title' => $e->job_title_code, 'level' => $e->job_level_code, 'type' => $e->employee_type_code, 'cost_center' => $e->cost_center_code,
+                'opening' => Q::n($this->vault->open(SalaryVault::purpose('employees.base_salary', $e->id), $e->base_salary_encrypted)),
+            ];
+        }
+        $all = array_keys($this->employees);
+        foreach (array_chunk($all, 500) as $part) {
+            $this->transactions($part);
+            $this->assignments($part);
+            $this->loadResults($part, $year);
+        }
+        // the medical claims of ESS to pay (EssMedicalPull, the user, 05-12-2026)
+        foreach (['/cnb_exception' => 'exceptions', '/tp_ik_rate' => 'rates', EssMedicalPull::COLLECTION => 'medical'] as $collection => $kind) {
+            foreach ($this->modules->all($collection, 'Active') as $r) {
+                if (isset($this->employees[$r->employee_id])) {
+                    $this->rows[$kind][$r->employee_id][] = $r->fields;
+                }
+            }
+        }
+
+        return $this;
+    }
+
+    /** The policies and the masters with rates, as they are used now. */
+    public function settings(): array
+    {
+        $names = ['/komponen_gaji', '/bpjs_tk', '/bpjs_kesehatan', '/pph_ter', '/pph_pajak', '/ptkp', '/biaya_jabatan', '/pph_template', '/kriteria_gaji', '/tingkat_peringatan', '/template_gaji', '/umr', '/bpc_rate'];
+
+        return ['pay' => $this->rules->policy, 'pph' => $this->taxPolicy, 'masters' => array_intersect_key($this->masters, array_flip($names)),
+            'tp_rates' => $this->annualRates, 'areas' => $this->areas, 'area_rates' => $this->areaRates];
+    }
+
+    /**
+     * The months of the year for the occupational expense (biaya jabatan) of the final tax, from month $first to $last.
+     * With "From the first salary month" (as Blue, the user, 03-12-2026) a join month after the cut-off day, paid the next
+     * month, does not count.
+     */
+    public function taxMonths(array $e, int $year, int $first, int $last, ?array $bruto = null): int
+    {
+        $join = (string) $e['join'];
+        $salary = $this->taxPolicy['bj_months'] === 'From the first salary month';
+        $late = str_starts_with($join, (string) $year) && (int) substr($join, 5, 2) === $first && $first < $last
+            && $salary && $this->rules->deferred($join, $e['resign'], substr($join, 0, 7));
+        $count = $last - $first + 1 - ($late ? 1 : 0);
+        // only the months with salary count, as Blue: a month without income (unpaid leave, a gap) has no job cost (the user, 04-12-2026)
+        if ($salary && $bruto !== null) {
+            $count = max(1, min($count, count(array_filter($bruto, fn ($b) => Q::pos($b)))));
+        }
+
+        return $count;
+    }
+
+    /** @return int[] */
+    public function ids(): array
+    {
+        return array_keys($this->employees);
+    }
+
+    /**
+     * The month a posted PCN moved the employee to another company in the year of month $p (the last one up to $p), or null.
+     * A transfer between companies is a new employer: its tax year starts in that month (as in Blue; the user, 03-12-2026).
+     */
+    public function companyMonth(int $id, string $p): ?int
+    {
+        $best = null;
+        foreach ($this->rows['moves'][$id] ?? [] as $m) {
+            $c = $m['changes']['company_code'] ?? null;
+            $month = substr((string) $m['from'], 0, 7);
+            if (is_array($c) && (string) ($c[0] ?? '') !== (string) ($c[1] ?? '') && substr($month, 0, 4) === substr($p, 0, 4) && $month <= $p && ($best === null || $month > $best)) {
+                $best = $month;
+            }
+        }
+
+        return $best === null ? null : (int) substr($best, 5, 2);
+    }
+
+    /** The employee with the job and the basic salary at the end of the month. */
+    public function employee(int $id, string $p): array
+    {
+        $e = $this->employees[$id] ?? throw new RuntimeException('This employee was not loaded.');
+        $end = Rules::last($p);
+        $columns = ['company_code' => 'company', 'physical_location_code' => 'location', 'department_code' => 'department', 'job_title_code' => 'title', 'job_level_code' => 'level', 'employee_type_code' => 'type'];
+        $moves = $this->rows['moves'][$id] ?? [];
+        foreach ($columns as $column => $k) {
+            // the first posted move that only counts later says what the value was before it
+            $first = null;
+            foreach ($moves as $i => $m) {
+                if ($m['from'] > $end && isset($m['changes'][$column])) {
+                    $first = $i;
+                    break;
+                }
+            }
+            if ($first === null) {
+                continue;
+            }
+            $value = $moves[$first]['changes'][$column][0];
+            $date = '';
+            foreach (array_slice($moves, $first + 1) as $m) {
+                // posted after that, but counts in this month
+                if ($m['from'] <= $end && isset($m['changes'][$column]) && $m['from'] >= $date) {
+                    [$value, $date] = [$m['changes'][$column][1], $m['from']];
+                }
+            }
+            $e[$k] = (string) $value;
+        }
+        $e['basic'] = $e['opening'];
+        foreach ($this->rows['salary'][$id] ?? [] as $s) {
+            if ($s['from'] <= $end && $s['basic'] !== null) {
+                $e['basic'] = $s['basic'];
+            }
+        }
+        $e['grade'] = mb_strtoupper(mb_substr($e['level'], 0, 1));
+        $e['location_group'] = (string) ($this->master('/lokasi', $e['location'])['kode_lokasi_grup'] ?? '');
+        $e['payroll_location_group'] = (string) ($this->master('/lokasi', (string) ($e['payroll_location'] ?? ''))['kode_lokasi_grup'] ?? '');
+        $template = $this->assignment($id, 'SALARY_TEMPLATE', $end)['code'] ?? '';
+        $e['items'] = array_values(array_filter(array_map('trim', explode(',', (string) ($this->master('/template_gaji', (string) $template)['tpl_items'] ?? '')))));
+
+        return $e;
+    }
+
+    public function item(string $code, ?string $field = null): mixed
+    {
+        $m = $this->masters['/komponen_gaji'][$code] ?? null;
+
+        return $field === null ? $m : ($m[$field] ?? null);
+    }
+
+    public function isDeduction(string $code): bool
+    {
+        return $this->item($code, 'iod') === 'Deduction';
+    }
+
+    /** Set per employee with a salary decision: the Individual items and the performance allowance. */
+    public function isIndividual(string $code): bool
+    {
+        $m = $this->item($code);
+
+        return $m !== null && (in_array($code, [$this->rules->tp, $this->rules->ik], true)
+            || (strcasecmp((string) ($m['metode'] ?? ''), 'Individual') === 0 && ! in_array($code, [...config('hris.basic_items'), 'I52'], true)));
+    }
+
+    /** @return array<string, BigRational> the items of the posted salary decisions on a date; 0 = stopped */
+    public function individual(int $id, string $date): array
+    {
+        $out = [];
+        foreach ($this->rows['salary'][$id] ?? [] as $s) {
+            if ($s['from'] <= $date) {
+                $out = array_replace($out, $s['items']);
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return array<int, array{0:string, 1:BigRational}> Salary by Schedule of the month */
+    public function scheduled(int $id, string $p): array
+    {
+        $out = [];
+        foreach ($this->rows['schedules'][$id] ?? [] as $s) {
+            if ($s['from'] <= Rules::last($p) && (! $s['to'] || $s['to'] >= Rules::first($p)) && Rules::months($s['from'], $p) % $s['every'] === 0) {
+                $out[] = [$s['code'], $s['amount']];
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return array<int, array{0:string, 1:BigRational}> Other Income & Deduction; of the performance allowance only the last upload counts */
+    public function other(int $id, string $p): array
+    {
+        $rows = array_values(array_filter($this->rows['other'][$id] ?? [], fn ($r) => $r['period'] === $p));
+        $uploads = array_keys(array_filter($rows, fn ($r) => $r['code'] === $this->rules->tp));
+        foreach (array_slice($uploads, 0, -1) as $i) {
+            unset($rows[$i]);
+        }
+
+        return array_map(fn ($r) => [$r['code'], $r['amount']], array_values($rows));
+    }
+
+    /** @var array<string, true>|null the Editable items of the active THR Setups (bonuses) */
+    private ?array $bonusCodes = null;
+
+    /** @return array<string, true> */
+    public function bonusCodes(): array
+    {
+        if ($this->bonusCodes === null) {
+            $this->bonusCodes = [];
+            foreach ($this->moduleRecords('/thr_setup') as $r) {
+                try {
+                    foreach (ThrSetup::components((string) ($r->fields['komponen'] ?? '')) as $c) {
+                        if ($c['editable']) {
+                            $this->bonusCodes[$c['code']] = true;
+                        }
+                    }
+                    foreach (ThrSetup::items((string) ($r->fields['items'] ?? '')) as $it) {
+                        if ($it['type'] === 'E') {
+                            $this->bonusCodes[$it['code']] = true;
+                        }
+                    }
+                } catch (Throwable) {
+                    // a setup that cannot be read is refused when it is saved or generated
+                }
+            }
+        }
+
+        return $this->bonusCodes;
+    }
+
+    /**
+     * The medical claims of ESS paid in a month, on the salary item calculated by "Medical Claim (ESS)" (the first by code when
+     * there are more). Without such an item nothing is paid.
+     *
+     * @return array<int, array{0:string, 1:BigRational}>
+     */
+    public function medical(int $id, string $p): array
+    {
+        $rows = array_filter($this->rows['medical'][$id] ?? [], fn (array $r) => ($r['periode'] ?? '') === $p);
+        $codes = array_keys(array_filter($this->masters['/komponen_gaji'], fn (array $m) => ($m['sistem'] ?? '') === EssMedicalPull::METHOD));
+        if (! $rows || ! $codes) {
+            return [];
+        }
+        sort($codes);
+
+        return [[(string) $codes[0], Q::add(0, ...array_map(fn (array $r) => Q::n($r['amount']), $rows))]];
+    }
+
+    /** an Other Income & Deduction of the item in the month */
+    public function hasUpload(int $id, string $p, string $code): bool
+    {
+        foreach ($this->rows['other'][$id] ?? [] as $r) {
+            if ($r['period'] === $p && $r['code'] === $code) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function hasUploadedAllowance(int $id, string $p): bool
+    {
+        foreach ($this->rows['other'][$id] ?? [] as $r) {
+            if ($r['period'] === $p && $r['code'] === $this->rules->tp) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<int, array{from:string, tenor:int, amount:BigRational}> */
+    public function loans(int $id): array
+    {
+        return $this->rows['loans'][$id] ?? [];
+    }
+
+    public function warnings(int $id): array
+    {
+        return $this->rows['warnings'][$id] ?? [];
+    }
+
+    public function exceptions(int $id, string $p): array
+    {
+        return array_filter($this->rows['exceptions'][$id] ?? [], fn ($r) => $r['from'] <= Rules::last($p) && (($r['to'] ?? '') === '' || $r['to'] >= Rules::first($p)));
+    }
+
+    /** @return array{date:string, death:bool}|null the termination of the year that is not canceled */
+    public function termination(int $id, string $year): ?array
+    {
+        $out = null;
+        foreach ($this->rows['terminations'][$id] ?? [] as $t) {
+            if (str_starts_with($t['date'], $year) && ($out === null || $t['date'] > $out['date'])) {
+                $out = $t;
+            }
+        }
+
+        return $out;
+    }
+
+    /** The full performance allowance of a month. */
+    public function allowanceBase(array $e, string $code, string $p): BigRational
+    {
+        $items = $this->individual($e['id'], Rules::last($p));
+        if (array_key_exists($code, $items) && $this->isIndividual($code)) {
+            return $items[$code];
+        }
+        if ($code === $this->rules->tp && $e['foreign']) {
+            return Q::n(0);
+        }
+        $amount = Q::n(0);
+        foreach ($this->rows['schedules'][$e['id']] ?? [] as $s) {
+            if ($s['code'] === $code && $s['from'] <= Rules::last($p) && (! $s['to'] || $s['to'] >= Rules::first($p))) {
+                $amount = $s['amount'];
+            }
+        }
+
+        return $amount;
+    }
+
+    /** The Active (posted) records of a module, such as Bonus Amounts */
+    public function moduleRecords(string $collection): array
+    {
+        return $this->modules->all($collection, 'Active');
+    }
+
+    /** The rate of a month: an exception of the employee, then the most specific posted rate of the year. $kind = tp or ik */
+    public function allowanceRate(array $e, string $p, string $kind): BigRational
+    {
+        foreach ($this->rows['rates'][$e['id']] ?? [] as $r) {
+            if ($r['period'] === $p) {
+                return Q::n($r[$kind.'_rate'] ?? 0);
+            }
+        }
+        $company = $this->master('/perusahaan', $e['company']);
+        $group = (string) ($company['kode_grup_bisnis'] ?? '');
+        $unit = (string) ($this->master('/group_bisnis', $group)['kode_unit_bisnis'] ?? '');
+        foreach (['Company|'.$e['company'], $group === '' ? '' : 'Business Group|'.$group, $unit === '' ? '' : 'Business Unit|'.$unit, 'All employees|'] as $scope) {
+            $item = $kind === 'ik' ? $this->rules->ik : $this->rules->tp;
+            $one = $this->annualRates[(int) substr($p, 0, 4).'|'.$scope.'|'.$item] ?? null;
+            if ($one) {
+                return Q::n($one['rate'][(int) substr($p, 5, 2) - 1] ?? 0);
+            }
+            $rate = $this->annualRates[(int) substr($p, 0, 4).'|'.$scope] ?? null;
+            if ($rate) {
+                return Q::n($rate[$kind][(int) substr($p, 5, 2) - 1] ?? 0);
+            }
+        }
+
+        return Q::n(0);
+    }
+
+    /** @return array<int, array{code:string, by:string[], full:bool, amounts:array<string, BigRational>}> */
+    public function criteria(string $p): array
+    {
+        return $this->criteria[$p] ??= $this->criteriaOf($p);
+    }
+
+    public function taxStatus(int $id, string $p): string
+    {
+        $best = null;
+        $first = null;
+        foreach ($this->rows['PTKP'][$id] ?? [] as $r) {
+            $first ??= $r;
+            // PTKP counts for a whole tax year
+            if (substr($r['from'], 0, 4) <= substr($p, 0, 4)) {
+                $best = $r;
+            }
+        }
+
+        return ($best ?? $first)['code'] ?? 'TK/0';
+    }
+
+    public function taxMethod(int $id, string $p): string
+    {
+        $code = $this->taxTemplate($id, $p);
+        $v = $code === null ? '' : (string) ($this->master('/pph_template', $code)['metode'] ?? $code);
+
+        return match (true) {
+            stripos($v, 'mix') !== false => 'Mix', stripos($v, 'gross up') !== false => 'Gross Up', preg_match('/borne|netto/i', $v) === 1 => 'Netto', default => 'Gross'
+        };
+    }
+
+    /**
+     * The taxable items of the employee's PPh Template (the old HRIS listed them per template). null = no list: the PPh 21
+     * setting of each salary item counts. NONE = nothing is taxed (e.g. trainees).
+     * @return array<string, true>|null
+     */
+    public function taxItems(int $id, string $p): ?array
+    {
+        $v = trim((string) ($this->master('/pph_template', (string) $this->taxTemplate($id, $p))['pph_items'] ?? ''));
+        if ($v === '') {
+            return null;
+        }
+
+        return strtoupper($v) === 'NONE' ? [] : array_fill_keys(array_values(array_filter(array_map(fn ($x) => strtoupper(trim(explode(':', $x)[0])), preg_split('/[,s]+/', $v)))), true);
+    }
+
+    /** @return string[] */
+    public function grossUpItems(int $id, string $p): array
+    {
+        $v = (string) ($this->master('/pph_template', (string) $this->taxTemplate($id, $p))['gu_comp'] ?? '') ?: 'BASIC';
+
+        return array_values(array_filter(array_map(fn ($x) => strtoupper(trim($x)), explode(',', $v))));
+    }
+
+    public function borneByCompany(int $id, string $p): bool
+    {
+        $code = $this->taxPolicy['per_emp'] !== 'Yes' ? null : $this->taxTemplate($id, $p);
+
+        return ($code === null ? $this->taxPolicy['def'] : ($this->master('/pph_template', $code)['metode'] ?? $code)) === 'PPh Borne by Company';
+    }
+
+    /** @return array{template:array, member:bool} */
+    public function employment(int $id, string $p): array
+    {
+        return $this->membership($id, 'BPJS_EMPLOYMENT', '/bpjs_tk', $p)
+            ?? ['template' => ['jht_p' => '3.7', 'jht_tk' => 2, 'jp_p' => 2, 'jp_tk' => 1, 'jkk' => '0.24', 'jk' => '0.3'], 'member' => true];
+    }
+
+    /** @return array{template:array, member:bool} */
+    public function health(int $id, string $p): array
+    {
+        return $this->membership($id, 'BPJS_HEALTH', '/bpjs_kesehatan', $p) ?? ['template' => ['perusahaan' => 4, 'karyawan' => 1, 'premi_maks' => 12000000], 'member' => true];
+    }
+
+    public function minimumWage(string $location, string $p): BigRational
+    {
+        $city = (string) ($this->master('/lokasi', $location)['kode_kota'] ?? '');
+        $best = null;
+        foreach ($this->masters['/umr'] as $u) {
+            if (($u['kode_kota'] ?? '') === $city && ($u['start_date'] ?? '') <= Rules::last($p) && ($best === null || ($u['start_date'] ?? '') > ($best['start_date'] ?? ''))) {
+                $best = $u;
+            }
+        }
+
+        return Q::n($best['upah'] ?? 0);
+    }
+
+    /** The posted result of a month, with every amount as text. */
+    public function posted(int $id, string $p): ?array
+    {
+        return $this->results[$id][$p] ?? null;
+    }
+
+    /** The last posted month before $p in the same year. */
+    public function lastPosted(int $id, string $p): ?array
+    {
+        $months = array_filter(array_keys($this->results[$id] ?? []), fn ($m) => $m < $p && substr($m, 0, 4) === substr($p, 0, 4));
+
+        return $months ? $this->results[$id][max($months)] : null;
+    }
+
+    /** @return array{amount:BigRational, tax:BigRational} */
+    public function thr(int $id, string $p, bool $onlyPosted): array
+    {
+        $rows = array_filter($this->thr[$id][$p] ?? [], fn ($r) => ! $onlyPosted || $r['posted']);
+
+        return ['amount' => Q::add(0, ...array_column($rows, 'amount')), 'tax' => Q::add(0, ...array_column($rows, 'tax'))];
+    }
+
+    /**
+     * The THR paid with the salary of month $p (Payment Monthly): the amount, the parts and the loan it paid.
+     *
+     * @return array{net:BigRational, loan:BigRational, parts:array}
+     */
+    public function thrMonthly(int $id, string $p): array
+    {
+        $rows = array_filter($this->thr[$id][$p] ?? [], fn ($r) => $r['monthly']);
+        $parts = [];
+        foreach ($rows as $r) {
+            foreach ($r['parts'] as [$code, $amount]) {
+                $parts[] = [(string) $code, Q::n($amount)];
+            }
+        }
+
+        return ['net' => Q::add(0, ...array_column($rows, 'net')), 'loan' => Q::add(0, ...array_column($rows, 'loan')), 'parts' => $parts];
+    }
+
+    /**
+     * What a THR of $code already paid in the year in other months, per item (THR Lalu: the second payment is the whole THR less this).
+     *
+     * @return array<string, BigRational>
+     */
+    public function thrPaid(int $id, string $year, string $code, string $except): array
+    {
+        $out = [];
+        foreach ($this->thr[$id] ?? [] as $p => $rows) {
+            foreach ($rows as $r) {
+                if (str_starts_with($p, $year) && $p !== $except && $r['code'] === $code && $r['posted']) {
+                    foreach ($r['parts'] as [$c, $amount]) {
+                        $out[(string) $c] = Q::add($out[(string) $c] ?? 0, $amount);
+                    }
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /** Another THR / Bonus of the year than $code (THR Policy: an employee has one THR only) */
+    public function otherThr(int $id, string $year, string $code): bool
+    {
+        foreach ($this->thr[$id] ?? [] as $p => $rows) {
+            foreach ($rows as $r) {
+                if (str_starts_with($p, $year) && $r['code'] !== $code) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public function leaveAllowanceMonth(): int
+    {
+        return min(12, max(1, (int) $this->rules->policy['bpc_month'] ?: 1));
+    }
+
+    /** The leave travel allowance (BPC) for the months of a service year that were worked away from the point of hire. */
+    public function leaveAllowance(array $e, int $year): array
+    {
+        $policy = $this->rules->policy;
+        $none = ['months' => 0, 'amount' => Q::n(0), 'status' => $e['poh'] === '' ? 'No PoH' : 'Not employed'];
+        if (! $e['join'] || $e['poh'] === '' || (int) substr($e['join'], 0, 4) > $year) {
+            return $none;
+        }
+        $places = $this->places($e);
+        $day = sprintf('%02d', max(1, $this->rules->cutoff - 1));
+        $minimum = is_numeric($policy['bpc_min']) && $policy['bpc_min'] >= 0 ? (int) $policy['bpc_min'] : 12;
+        $count = 0;
+        $last = null;
+        for ($p = substr($e['join'], 0, 7); $p <= $year.'-12'; $p = Rules::month($p, 1)) {
+            $date = "$p-$day";
+            $employed = $e['join'] <= $date && (! $e['resign'] || $e['resign'] >= $date);
+            $place = null;
+            foreach ($employed ? $places : [] as $x) {
+                $place = $x['from'] <= $date ? $x['location'] : $place;
+            }
+            if ($place !== null && $this->away($e['poh'], $place)) {
+                $count++;
+                $last = $place;
+            } elseif ($employed && $policy['bpc_reset'] !== 'No') {
+                $count = 0;
+                $last = null;
+            }
+            if (substr($p, 5) !== '12') {
+                continue;
+            }
+            $pay = sprintf('%04d-%02d-01', (int) substr($p, 0, 4) + 1, $this->leaveAllowanceMonth());
+            $service = Rules::months($e['join'], $pay);
+            if ((int) substr($p, 0, 4) !== $year) {
+                $count = $service >= $minimum ? 0 : $count;
+
+                continue;
+            }
+            $gone = $e['resign'] && $e['resign'] < $pay && $policy['bpc_resign'] !== 'Yes';
+            $rate = $last === null ? Q::n(0) : $this->leaveRate($e['poh'], $last, $pay);
+            $persons = 1;
+            if ($policy['bpc_persons'] === 'Employee and dependents (PTKP)' && preg_match('#^(TK|K)/(\d)#', $this->taxStatus($e['id'], $pay), $m)) {
+                $persons += ($m[1] === 'K' ? 1 : 0) + (int) $m[2];
+            }
+
+            return ['months' => $count, 'rate' => $rate, 'persons' => $persons, 'location' => $last,
+                'amount' => $service >= $minimum && $count > 0 && ! $gone ? Q::mul(Q::div($count, 12), $rate, $persons) : Q::n(0),
+                'status' => ! $count ? 'No months outside PoH' : ($gone ? 'Resigned before payment' : ($service < $minimum ? "Carried to next year (service $service < $minimum months)" : 'Paid'))];
+        }
+
+        return $none;
+    }
+
+    public function master(string $collection, string $code): array
+    {
+        return $this->masters[$collection][$code] ?? [];
+    }
+
+    private function masters(): void
+    {
+        $names = ['/komponen_gaji', '/bpjs_tk', '/bpjs_kesehatan', '/pph_ter', '/pph_pajak', '/ptkp', '/biaya_jabatan', '/pph_pesangon', '/pph_template', '/kriteria_gaji', '/lokasi', '/umr', '/perusahaan',
+            '/group_bisnis', '/tingkat_peringatan', '/trn_hari_libur', '/template_gaji', '/bpc_rate', '/__terminasi', '/kota', '/provinsi'];
+        $this->masters = array_fill_keys($names, []);
+        // codes of old records are still needed, but their rates are not used
+        $any = ['/komponen_gaji', '/lokasi', '/perusahaan', '/group_bisnis', '/tingkat_peringatan', '/pph_template', '/template_gaji', '/__terminasi', '/kota', '/provinsi', '/pph_ter', '/pph_pesangon'];
+        // an Inactive holiday is no holiday, as for leave (the user, 05-12-2026: what is used elsewhere can be made Inactive)
+        foreach ($this->db()->table('master_records')->whereIn('collection', $names)->where('status', '!=', 'Deleted')->orderBy('id')->get(['collection', 'record_key', 'status', 'data']) as $m) {
+            if ($m->status === 'Active' || in_array($m->collection, $any, true)) {
+                $this->masters[$m->collection][$m->record_key] = $this->vault->openJson(json_decode($m->data, true) ?: [], SalaryVault::purpose('master_records.data', $m->collection.'|'.$m->record_key));
+            }
+        }
+        $all = fn (string $c) => array_values($this->masters[$c]);
+        $this->rules = new Rules(array_merge(config('hris.policy_default.pay'), array_filter($this->policies->get('pay'), fn ($v) => $v !== null && $v !== '')),
+            array_filter(array_map(fn ($h) => (string) ($h['tanggal'] ?? ''), $all('/trn_hari_libur'))));
+        $this->taxPolicy = array_merge(config('hris.policy_default.pph'), array_filter($this->policies->get('pph'), fn ($v) => $v !== null && $v !== ''));
+        $this->tax = new Tax($all('/pph_ter'), $all('/pph_pajak'), $all('/ptkp'), $all('/biaya_jabatan')[0] ?? [], $all('/pph_pesangon'), $this->taxPolicy);
+        foreach ($this->modules->all('/tp_rate_annual', 'Posted') as $r) {
+            $f = $r->fields;
+            // a rate of one salary item (the user, 04-12-2026) has the item in its key; an older rate has TP and IK together
+            $key = (int) $f['tahun'].'|'.(($f['scope'] ?? '') ?: 'All employees').'|'.($f['scode'] ?? '').(($f['item'] ?? '') === '' ? '' : '|'.$f['item']);
+            if (! isset($this->annualRates[$key]) || (int) $f['ver'] > $this->annualRates[$key]['ver']) {
+                $this->annualRates[$key] = ['ver' => (int) $f['ver'], 'tp' => $f['tp'] ?? [], 'ik' => $f['ik'] ?? [], 'rate' => $f['rate'] ?? []];
+            }
+        }
+        $this->areas = $this->modules->setting('ltaArea', []);
+        $this->areaRates = $this->modules->setting('ltaMx', []);
+    }
+
+    private function transactions(array $ids): void
+    {
+        $db = $this->db();
+        $opened = fn ($t, string $column) => $this->vault->openJson(json_decode($t->{$column} ?? '{}', true) ?: [], SalaryVault::purpose('transactions.'.$column, $t->employee_id));
+        $types = ['/trn_personal_salary', '/new_employee', '/salary_by_schedule', '/ScreenSalaryAdjustment'];
+        $lines = [];
+        foreach ($db->table('transaction_lines as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->whereIn('t.employee_id', $ids)->where('t.status', 'Posted')->whereIn('t.type', $types)
+            ->orderBy('l.line_no')->get(['l.transaction_id', 'l.item_code', 'l.amount_encrypted', 'l.quantity', 't.employee_id']) as $l) {
+            $lines[$l->transaction_id][] = [$l->item_code, Q::n($this->vault->open(SalaryVault::purpose('transaction_lines.amount', $l->employee_id), $l->amount_encrypted)), $l->quantity];
+        }
+        foreach ($db->table('transactions')->whereIn('employee_id', $ids)->where('status', 'Posted')->whereIn('type', [...$types, '/trn_pelanggaran', '/employee_movement'])
+            ->orderBy('id')->get(['id', 'type', 'employee_id', 'effective_date', 'effective_to', 'period', 'reason_code', 'posted_at', 'undo_data']) as $t) {
+            $add = function (string $kind, array $row) use ($t) {
+                $this->rows[$kind][$t->employee_id][] = $row;
+            };
+            $own = $lines[$t->id] ?? [];
+            switch ($t->type) {
+                case '/trn_personal_salary':
+                case '/new_employee':
+                    $items = array_column($own, 1, 0);
+                    $basic = array_intersect_key($items, array_flip(config('hris.basic_items')));
+                    $add('salary', ['from' => $t->effective_date, 'id' => $t->id, 'basic' => array_values($basic)[0] ?? null, 'items' => array_diff_key($items, $basic)]);
+                    break;
+                case '/salary_by_schedule':
+                    foreach ($own as [$code, $amount, $every]) {
+                        $add('schedules', ['code' => $code, 'amount' => $amount, 'every' => (int) $every ?: 1, 'from' => $t->effective_date, 'to' => $t->effective_to]);
+                    }
+                    break;
+                case '/ScreenSalaryAdjustment':
+                    foreach ($own as [$code, $amount]) {
+                        $add('other', ['code' => $code, 'amount' => $amount, 'period' => $t->period]);
+                    }
+                    break;
+                case '/trn_pelanggaran':
+                    $level = $this->master('/tingkat_peringatan', (string) $t->reason_code);
+                    if ($level && $t->effective_date) {
+                        $add('warnings', ['from' => $t->effective_date, 'to' => $t->effective_to, 'pct' => $level['potongan_tp'] ?? 0, 'months' => (int) ($level['potongan_bulan'] ?? 0)]);
+                    }
+                    break;
+                default:
+                    $add('moves', ['from' => $t->effective_date, 'order' => $t->posted_at, 'changes' => $opened($t, 'undo_data')['employee'] ?? []]);
+            }
+        }
+        foreach ($ids as $id) {
+            if (isset($this->rows['salary'][$id])) {
+                usort($this->rows['salary'][$id], fn ($a, $b) => [$a['from'], $a['id']] <=> [$b['from'], $b['id']]);
+            }
+            if (isset($this->rows['moves'][$id])) {
+                usort($this->rows['moves'][$id], fn ($a, $b) => $a['order'] <=> $b['order']);
+            }
+        }
+        foreach ($db->table('transactions')->whereIn('employee_id', $ids)->where('type', '/employee_termination')->where('status', '<>', 'Canceled')->get(['employee_id', 'effective_date', 'reason_code']) as $t) {
+            $m = $this->master('/__terminasi', (string) $t->reason_code);
+            $this->rows['terminations'][$t->employee_id][] = ['date' => (string) $t->effective_date, 'death' => $t->reason_code === 'MD'
+                || preg_match('/meninggal|death|deceased/i', implode(' ', [$m['nama'] ?? '', $m['alasan_terminasi_pph'] ?? '', $t->reason_code])) === 1];
+        }
+        $loans = $db->table('employee_loans as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->whereIn('l.employee_id', $ids)->where('t.status', 'Posted')->orderBy('l.id')
+            ->get(['l.id', 'l.employee_id', 'l.first_installment_period', 'l.tenor', 'l.installment_amount_encrypted', 'l.principal_amount_encrypted', 'l.eliminated_at']);
+        // the THR payments of the loans (THR Process Entry, Loan; the user, 06-12-2026)
+        $pays = LoanSchedule::pays($loans->pluck('employee_id', 'id')->all(), $this->vault);
+        foreach ($loans as $l) {
+            $open = fn (string $c) => Q::n($this->vault->open(SalaryVault::purpose('employee_loans.'.$c, $l->employee_id), $l->{$c.'_encrypted'}));
+            $this->rows['loans'][$l->employee_id][] = ['id' => $l->id, 'from' => $l->first_installment_period, 'tenor' => (int) $l->tenor, 'amount' => $open('installment_amount'),
+                'principal' => $open('principal_amount'), 'eliminated' => $l->eliminated_at, 'pays' => $pays[$l->id] ?? []];
+        }
+    }
+
+    private function assignments(array $ids): void
+    {
+        foreach ($this->db()->table('employee_assignments')->whereIn('employee_id', $ids)->where('is_active', true)->orderBy('effective_from')->orderBy('id')
+            ->get(['employee_id', 'type', 'code', 'is_member', 'effective_from', 'effective_to']) as $a) {
+            $this->rows[$a->type][$a->employee_id][] = ['code' => (string) $a->code, 'from' => $a->effective_from, 'to' => $a->effective_to, // a membership that ended (Inactive with an end date) still counts in the months up to its end date
+                'member' => $a->is_member === null || (bool) $a->is_member || $a->effective_to !== null];
+        }
+    }
+
+    private function loadResults(array $ids, string $year): void
+    {
+        $rows = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->whereIn('r.employee_id', $ids)->where('r.status', '<>', 'Replaced')
+            ->whereIn('p.type', ['Salary', 'THR'])->whereBetween('p.period', [$year.'-01', $year.'-12'])
+            ->where(fn ($q) => $q->where('p.type', 'THR')->orWhere('r.status', 'Posted'))->get(['r.employee_id', 'r.status', 'r.totals_encrypted', 'p.type', 'p.period', 'p.code']);
+        foreach ($rows as $r) {
+            $t = json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $r->employee_id), $r->totals_encrypted), true, 64, JSON_THROW_ON_ERROR);
+            if ($r->type === 'Salary') {
+                $this->results[$r->employee_id][$r->period] = $t;
+            } else {
+                // the taxable part counts for the tax of the month (THR Item Master PPh = No, Generate PPh = No; the user, 06-12-2026)
+                $this->thr[$r->employee_id][$r->period][] = ['amount' => Q::n($t['taxable'] ?? $t['total']), 'tax' => Q::n($t['pph']), 'posted' => $r->status === 'Posted', 'code' => (string) $r->code,
+                    // Payment Monthly: paid with the salary of the month, less the loan it paid; the parts for THR Lalu (the user, 06-12-2026)
+                    'monthly' => ($t['pay'] ?? 'Cash') === 'Monthly', 'net' => Q::sub($t['total'], $t['loan'] ?? 0), 'loan' => Q::n($t['loan'] ?? 0), 'parts' => $t['parts'] ?? [], 'full' => $t['full'] ?? null];
+            }
+        }
+    }
+
+    private function assignment(int $id, string $type, string $date): ?array
+    {
+        $rows = $this->rows[$type][$id] ?? [];
+        $out = null;
+        foreach ($rows as $r) {
+            $out = $r['from'] <= $date ? $r : $out;
+        }
+
+        return $out ?? $rows[0] ?? null;
+    }
+
+    private function taxTemplate(int $id, string $p): ?string
+    {
+        $out = null;
+        foreach ($this->rows['PPH_TEMPLATE'][$id] ?? [] as $r) {
+            $out = $r['from'] <= Rules::last($p) ? $r['code'] : $out;
+        }
+
+        return $out;
+    }
+
+    private function membership(int $id, string $type, string $collection, string $p): ?array
+    {
+        $r = $this->assignment($id, $type, Rules::last($p));
+        $templates = $this->masters[$collection];
+        $template = $templates[$r['code'] ?? ''] ?? array_values($templates)[0] ?? null;
+        $member = ! $r || ($r['member'] && $r['from'] <= Rules::last($p) && (! $r['to'] || $r['to'] >= Rules::first($p)));
+
+        return $template === null ? null : ['template' => $template, 'member' => $member];
+    }
+
+    private function criteriaOf(string $p): array
+    {
+        $names = ['job level' => 'level', 'tingkat jabatan' => 'level', 'location' => 'location', 'lokasi' => 'location', 'lokasi fisik' => 'location', 'employee type' => 'type', 'tipe karyawan' => 'type',
+            'department' => 'department', 'departemen' => 'department', 'company' => 'company', 'perusahaan' => 'company', 'position' => 'title', 'posisi' => 'title', 'jabatan' => 'title',
+            'location group' => 'location_group', 'lokasi grup' => 'location_group', 'grup lokasi' => 'location_group', 'golongan' => 'grade', 'gol' => 'grade',
+            'location type' => 'location_type', 'tipe lokasi' => 'location_type', 'business unit' => 'business_unit', 'unit bisnis' => 'business_unit'];
+        $s = Rules::first($p);
+        $end = Rules::last($p);
+        $list = fn (mixed $v) => is_array($v) ? $v : (json_decode((string) $v, true) ?: []);
+        $out = [];
+        foreach ($this->masters['/kriteria_gaji'] as $code => $h) {
+            if (($h['start_date'] ?? '') === '' || $h['start_date'] > $end || (($h['end_date'] ?? '') !== '' && $h['end_date'] < $s)) {
+                continue;
+            }
+            // paid by Salary by Schedule (old HRIS is_schedule): the criteria only say who may get it, the payroll takes the schedule
+            if (($h['jadwal'] ?? '') === 'Yes') {
+                continue;
+            }
+            // "POH ≠ Location" is a condition, not a value of the amounts: only an employee whose point of hire is not the work location gets it
+            $parts = preg_split('/[+,]/', (string) ($h['kriteria'] ?? ''));
+            $away = false;
+            foreach ($parts as $i => $x) {
+                if (preg_match('/^\s*poh\s*(≠|!=|<>)/iu', $x)) {
+                    $away = true;
+                    unset($parts[$i]);
+                }
+            }
+            $by = array_map(fn ($x) => $names[mb_strtolower(trim($x))] ?? null, array_values($parts));
+            // a criterion the payroll does not know (e.g. location type, point of hire) never matches: no amount rather than a wrong one
+            if (in_array(null, $by, true)) {
+                continue;
+            }
+            // Location by (the user, 05-12-2026): the location of a criteria is the work location, or the payroll location when set so
+            if (($h['lokasi_dasar'] ?? '') === 'Payroll Location') {
+                $by = array_map(fn ($k) => match ($k) { 'location' => 'payroll_location', 'location_group' => 'payroll_location_group', default => $k }, $by);
+            }
+            $amounts = [];
+            foreach ($list($h['amounts'] ?? '') as $a) {
+                if (($a['from'] ?? '') === '' || $a['from'] <= $end) {
+                    $amounts[implode(';', $a['v'] ?? [])] ??= Q::n($a['upah'] ?? 0);
+                }
+            }
+            $old = array_filter($list($h['hist'] ?? ''), fn ($a) => $a['from'] <= $end && $a['to'] >= $s);
+            usort($old, fn ($a, $b) => $b['from'] <=> $a['from']);
+            foreach ($old as $a) {
+                $amounts[$a['k']] ??= Q::n($a['upah'] ?? 0);
+            }
+            $out[] = ['code' => (string) $code, 'by' => array_values(array_filter($by)), 'full' => ($h['prorate'] ?? '') === 'No', 'amounts' => $amounts, 'away' => $away, 'sk' => ($h['dari_sk'] ?? '') === 'Yes'];
+        }
+
+        return $out;
+    }
+
+    /** @return array<int, array{from:string, location:string}> */
+    private function places(array $e): array
+    {
+        $rows = array_map(fn ($r) => ['from' => $r['from'], 'location' => $r['code']], $this->rows['LOCATION'][$e['id']] ?? []);
+
+        return $rows ?: [['from' => $e['join'], 'location' => $e['location']]];
+    }
+
+    private function provinceOfCity(string $city): string
+    {
+        return (string) ($this->master('/kota', $city)['kode_provinsi'] ?? '');
+    }
+
+    /** A province as point of hire compares provinces; a city compares cities. */
+    /** the values of a criteria that the employee row does not carry: location type, business unit, point of hire away from the work location */
+    public function placeOf(array $e): array
+    {
+        $loc = $this->master('/lokasi', (string) ($e['location'] ?? '')) ?? [];
+        $group = (string) ($this->master('/perusahaan', (string) ($e['company'] ?? ''))['kode_grup_bisnis'] ?? '');
+
+        return ['location_type' => (string) ($loc['kode_tipe_lokasi'] ?? ''), 'business_unit' => (string) ($this->master('/group_bisnis', $group)['kode_unit_bisnis'] ?? ''),
+            'away' => ($e['poh'] ?? '') !== '' && $this->away((string) $e['poh'], (string) ($e['location'] ?? ''))];
+    }
+
+    private function away(string $poh, string $location): bool
+    {
+        $city = (string) ($this->master('/lokasi', $location)['kode_kota'] ?? '');
+        if ($city === '') {
+            return false;
+        }
+        if (! isset($this->masters['/provinsi'][$poh])) {
+            return $city !== $poh;
+        }
+        $province = $this->provinceOfCity($city);
+
+        return $province !== '' && $province !== $poh;
+    }
+
+    private function leaveRate(string $poh, string $location, string $date): BigRational
+    {
+        $l = $this->master('/lokasi', $location);
+        $area = function (string $city): ?string {
+            $key = $this->rules->policy['bpc_basis'] === 'City' || isset($this->masters['/provinsi'][$city]) ? $city : $this->provinceOfCity($city);
+            foreach ($city === '' ? [] : $this->areas as $a) {
+                if (in_array($key, $a['members'] ?? [], true)) {
+                    return $a['kode'];
+                }
+            }
+
+            return null;
+        };
+        $home = $area($poh);
+        $work = $area((string) ($l['kode_kota'] ?? ''));
+        $best = null;
+        foreach ($home !== null && $work !== null ? $this->areaRates : [] as $r) {
+            if ($r['from'] === $home && $r['to'] === $work && ($r['eff'] ?? '') <= $date && ($best === null || ($r['eff'] ?? '') > ($best['eff'] ?? ''))) {
+                $best = $r;
+            }
+        }
+        if ($best !== null) {
+            return Q::n($best['amt'] ?? 0);
+        }
+        $rows = array_filter($this->masters['/bpc_rate'], fn ($r) => ($r['kode_lokasi_grup'] ?? '') === ($l['kode_lokasi_grup'] ?? '') && ($r['tanggal_efektif'] ?? '') <= $date
+            && in_array($r['poh'] ?? '', ['', null, $poh], true));
+        usort($rows, fn ($a, $b) => [($b['poh'] ?? '') !== '', $b['tanggal_efektif'] ?? ''] <=> [($a['poh'] ?? '') !== '', $a['tanggal_efektif'] ?? '']);
+
+        return Q::n($rows[0]['nominal'] ?? 0);
+    }
+
+    private function db()
+    {
+        return DB::connection('hris');
+    }
+}

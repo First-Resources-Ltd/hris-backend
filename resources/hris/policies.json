@@ -1,0 +1,500 @@
+{
+ "emp": {
+  "menu": "/policy_personnel",
+  "fields": {
+   "post_pcn": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval",
+     "No approval (post on save)"
+    ]
+   },
+   "jt_org": {
+    "type": "sel",
+    "options": [
+     "No",
+     "Yes"
+    ]
+   },
+   "post_ne": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval",
+     "No approval (post on save)"
+    ]
+   },
+   "ne_exp": {
+    "type": "bool"
+   },
+   "post_va": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval",
+     "No approval (post on save)"
+    ]
+   },
+   "remind": {
+    "type": "num"
+   },
+   "rh_personal": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "rh_identity": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "rh_contact": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "rh_family": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "rh_edu": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "rh_bank": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "rh_tax": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "rh_elig": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "doc_max_mb": {
+    "type": "num"
+   },
+   "doc_types": {
+    "type": "text"
+   }
+  },
+  "numbering": [
+   "empid",
+   "pcn",
+   "vio",
+   "awd"
+  ]
+ },
+ "pay": {
+  "menu": "/policy_payroll",
+  "fields": {
+   "prorate": {
+    "type": "sel",
+    "options": [
+     "None (full month)",
+     "Calendar days",
+     "Working days"
+    ]
+   },
+   "round": {
+    "type": "sel",
+    "options": [
+     "None",
+     "Rp 100",
+     "Rp 1.000"
+    ]
+   },
+   "payday": {
+    "type": "num"
+   },
+   "cutoff": {
+    "type": "num"
+   },
+   "pr_comp": {
+    "type": "sel",
+    "options": [
+     "Basic salary only",
+     "Basic salary and recurring allowances"
+    ]
+   },
+   "defer_leave": {
+    "type": "sel",
+    "options": [
+     "Paid next month",
+     "Paid in that month"
+    ]
+   },
+   "tp_method": {
+    "type": "sel",
+    "options": [
+     "Year-balanced",
+     "Monthly rate with December true-up"
+    ]
+   },
+   "tp_code": {
+    "type": "text"
+   },
+   "ik_code": {
+    "type": "text"
+   },
+   "tp_settle": {
+    "type": "sel",
+    "options": [
+     "December and termination month",
+     "Termination month only"
+    ]
+   },
+   "sp_scope": {
+    "type": "sel",
+    "options": [
+     "Warning month only",
+     "Whole warning period"
+    ]
+   },
+   "sp_start": {
+    "type": "sel",
+    "options": [
+     "By the cut-off day",
+     "Month of the issue date"
+    ]
+   },
+   "sp_apply": {
+    "type": "sel",
+    "options": [
+     "Both items",
+     "First item only"
+    ]
+   },
+   "tp_rate_base": {
+    "type": "sel",
+    "options": [
+     "Amount of the month (prorated)",
+     "Full monthly amount"
+    ]
+   },
+   "bpc_basis": {
+    "type": "sel",
+    "options": [
+     "Province",
+     "City"
+    ]
+   },
+   "bpc_code": {
+    "type": "text"
+   },
+   "bpc_month": {
+    "type": "num"
+   },
+   "bpc_min": {
+    "type": "num"
+   },
+   "bpc_reset": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "bpc_persons": {
+    "type": "sel",
+    "options": [
+     "Employee only",
+     "Employee and dependents (PTKP)"
+    ]
+   },
+   "bpc_resign": {
+    "type": "sel",
+    "options": [
+     "No",
+     "Yes"
+    ]
+   },
+   "post_sk": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval",
+     "No approval (post on save)"
+    ]
+   },
+   "post_oi": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval",
+     "No approval (post on save)"
+    ]
+   },
+   "post_cnb": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval"
+    ]
+   },
+   "post_tpx": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval"
+    ]
+   },
+   "post_thr": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval"
+    ]
+   },
+   "post_bonus": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval"
+    ]
+   },
+   "thr_multi": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "thr_join_day": {
+    "type": "num"
+   },
+   "thr_min_mos": {
+    "type": "num"
+   },
+   "thr_min_days": {
+    "type": "num"
+   }
+  },
+  "numbering": [
+   "sk"
+  ]
+ },
+ "pph": {
+  "menu": "/policy_pph",
+  "fields": {
+   "def": {
+    "type": "sel",
+    "master": "/pph_template"
+   },
+   "per_emp": {
+    "type": "bool"
+   },
+   "death_prorate": {
+    "type": "sel",
+    "options": [
+     "No",
+     "Yes"
+    ]
+   },
+   "bj_months": {
+    "type": "sel",
+    "options": [
+     "From the join month",
+     "From the first salary month"
+    ]
+   }
+  },
+  "numbering": [
+   "a1"
+  ]
+ },
+ "lv": {
+  "menu": "/policy_leave",
+  "fields": {
+   "days": {
+    "type": "num"
+   },
+   "elig": {
+    "type": "num"
+   },
+   "half": {
+    "type": "bool"
+   },
+   "notice": {
+    "type": "num"
+   },
+   "post_lv": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval",
+     "No approval (post on save)"
+    ]
+   }
+  },
+  "numbering": [
+   "lv"
+  ]
+ },
+ "trm": {
+  "menu": "/policy_termination",
+  "fields": {
+   "retire_age": {
+    "type": "num"
+   },
+   "notice": {
+    "type": "num"
+   },
+   "prop": {
+    "type": "bool"
+   },
+   "post_trm": {
+    "type": "sel",
+    "options": [
+     "Approve then Post",
+     "Post on approval",
+     "No approval (post on save)"
+    ]
+   }
+  },
+  "numbering": [
+   "trm"
+  ]
+ },
+ "loan": {
+  "menu": "/policy_loan",
+  "fields": {
+   "multi": {
+    "type": "bool"
+   },
+   "post_loan": {
+    "type": "sel",
+    "options": [
+     "Approve then Disburse",
+     "Disburse on approval",
+     "No approval (disburse on save)"
+    ]
+   }
+  },
+  "numbering": [
+   "loan"
+  ]
+ },
+ "bpjs": {
+  "menu": "/policy_bpjs",
+  "fields": {
+   "blood": {
+    "type": "sel",
+    "options": [
+     "O",
+     "A",
+     "B",
+     "AB"
+    ]
+   },
+   "mail": {
+    "type": "sel",
+    "options": [
+     "E",
+     "S"
+    ]
+   },
+   "id_type": {
+    "type": "sel",
+    "options": [
+     "KTP",
+     "PASSPORT"
+    ]
+   },
+   "id_valid": {
+    "type": "date"
+   },
+   "zip": {
+    "type": "text"
+   },
+   "country": {
+    "type": "text"
+   }
+  },
+  "numbering": []
+ },
+ "rpt": {
+  "menu": "/report_settings",
+  "fields": {
+   "letter_name": {
+    "type": "text"
+   },
+   "addr1": {
+    "type": "text"
+   },
+   "addr2": {
+    "type": "text"
+   },
+   "phone": {
+    "type": "text"
+   },
+   "currency": {
+    "type": "text"
+   },
+   "memo_title": {
+    "type": "text"
+   },
+   "memo_to": {
+    "type": "text"
+   },
+   "memo_cc": {
+    "type": "text"
+   },
+   "memo_re": {
+    "type": "text"
+   },
+   "memo_open": {
+    "type": "text"
+   },
+   "memo_body": {
+    "type": "text"
+   },
+   "note_trf": {
+    "type": "text"
+   },
+   "note_trm": {
+    "type": "text"
+   },
+   "note_paid": {
+    "type": "text"
+   },
+   "fc_title": {
+    "type": "text"
+   },
+   "fc_pa": {
+    "type": "num"
+   },
+   "fc_pdr": {
+    "type": "num"
+   },
+   "kes_lag": {
+    "type": "num"
+   }
+  },
+  "numbering": []
+ }
+}

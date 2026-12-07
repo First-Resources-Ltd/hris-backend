@@ -1,0 +1,19 @@
+
+# encrypted files of HRIS
+/storage/hris-files
+/vendor
+/node_modules
+.env
+.env.*
+!.env.example
+!.env.localhost.example
+.phpunit.result.cache
+/storage/*.key
+/storage/hris-files
+/storage/logs/*
+!/storage/logs/.gitignore
+/public/hot
+/public/storage
+*.sql
+*.sql.gz
+/Database Context

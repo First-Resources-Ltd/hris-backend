@@ -1,0 +1,427 @@
+{
+  "info": {
+    "name": "api-hris - Report Builder",
+    "description": "Dynamic report builder endpoints (ReportController). Spec: docs/superpowers/specs/2026-10-28-report-builder-design.md.\n\nSet the collection variables `baseUrl` and `token` (a hris_web bearer token: `{pat_id}|{encrypted token}`, copy it from web-hris DevTools). Until the access keys are registered and granted, set `ACCESS_CHECK=log` in api-hris `.env` (then `php artisan config:clear`), otherwise every request is 403.\n\nRun the folders in order: later requests reuse ids saved by earlier ones. The Templates and Custom SQL folders create their own templates (named `pm test <timestamp>`) and delete them at the end. Custom SQL needs the key `hris_web.report.report_builder_sql.create`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8001/api" },
+    { "key": "token", "value": "" },
+    { "key": "payrollDb", "value": "u1043214_payroll_2026" },
+    { "key": "hrDb", "value": "u1043214_hr_master_2026" },
+    { "key": "runId", "value": "" },
+    { "key": "treeRows", "value": "[]" },
+    { "key": "templateId", "value": "" },
+    { "key": "sqlTemplateId", "value": "" }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('not refused by the access check (403 = key missing, set ACCESS_CHECK=log while testing)', function () {",
+          "    pm.expect(pm.response.code).to.not.equal(403);",
+          "});",
+          "pm.test('JSON body with success flag', function () {",
+          "    pm.expect(pm.response.json()).to.have.property('success');",
+          "});"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Tree",
+      "item": [
+        {
+          "name": "Tree - nothing picked",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('200 + success', () => { pm.response.to.have.status(200); pm.expect(json.success).to.be.true; });",
+            "pm.test('five databases', () => pm.expect(json.data.databases.map(d => d.name)).to.eql(['hr_master', 'hr_transaksi', 'payroll', 'ess_master', 'ess_transaction']));",
+            "const tables = json.data.databases.flatMap(d => d.tables);",
+            "pm.test('every table enabled, no candidates', () => { pm.expect(tables.every(t => t.enabled)).to.be.true; pm.expect(tables.every(t => t.candidates.length === 0)).to.be.true; });",
+            "pm.test('hidden tables are not listed', () => pm.expect(tables.filter(t => ['users', 'personal_access_tokens', 'personal_access_token'].includes(t.name))).to.be.empty);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"rows\": []\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/get_report_tree", "host": ["{{baseUrl}}"], "path": ["get_report_tree"] }
+          }
+        },
+        {
+          "name": "Tree - refresh metadata cache",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 + success', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().success).to.be.true; });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"rows\": [],\n    \"refresh\": 1\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/get_report_tree", "host": ["{{baseUrl}}"], "path": ["get_report_tree"] }
+          }
+        },
+        {
+          "name": "Tree - base trn_bpjs_kes + employee name (server fills the path)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('200 + success', () => { pm.response.to.have.status(200); pm.expect(json.success).to.be.true; });",
+            "const rows = json.data.rows;",
+            "pm.test('path filled through nik', () => { pm.expect(rows[1].tabel_referensi).to.eql('hr_master.mst_biodata'); pm.expect(rows[1].foreign_key).to.eql('nik'); });",
+            "pm.test('hub entries offered (who created / updated the BPJS row)', () => pm.expect(json.data.hub_entries.length).to.be.above(0));",
+            "const perusahaan = json.data.databases.find(d => d.name === 'hr_master').tables.find(t => t.name === 'mst_perusahaan');",
+            "pm.test('mst_perusahaan enabled with candidate paths', () => { pm.expect(perusahaan.enabled).to.be.true; pm.expect(perusahaan.candidates.length).to.be.within(1, 5); });",
+            "// Echo back: the completed rows are what the next preview sends.",
+            "pm.collectionVariables.set('treeRows', JSON.stringify(rows.map(r => ({ tabel: r.tabel, kolum: r.kolum, tabel_referensi: r.tabel_referensi, foreign_key: r.foreign_key }))));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"rows\": [\n        { \"tabel\": \"payroll.trn_bpjs_kes\", \"kolum\": \"nomor_member\" },\n        { \"tabel\": \"hr_master.mst_biodata\", \"kolum\": \"nama\" }\n    ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/get_report_tree", "host": ["{{baseUrl}}"], "path": ["get_report_tree"] }
+          }
+        },
+        {
+          "name": "Tree - hub pick (created_by) + bad column",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const rows = pm.response.json().data.rows;",
+            "pm.test('hub row kept', () => { pm.expect(rows[1].foreign_key).to.eql('created_by'); pm.expect(rows[1].reachable).to.be.true; });",
+            "pm.test('bad column flagged, not an error', () => pm.expect(rows[2].valid).to.be.false);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"rows\": [\n        { \"tabel\": \"payroll.trn_bpjs_kes\", \"kolum\": \"nomor_member\" },\n        { \"tabel\": \"hr_master.mst_biodata\", \"kolum\": \"nama\", \"tabel_referensi\": \"hr_master.mst_biodata\", \"foreign_key\": \"created_by\" },\n        { \"tabel\": \"hr_master.mst_biodata\", \"kolum\": \"no_such_column\" }\n    ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/get_report_tree", "host": ["{{baseUrl}}"], "path": ["get_report_tree"] }
+          }
+        },
+        {
+          "name": "Tree - base removed (old path recomputed)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const rows = pm.response.json().data.rows;",
+            "pm.test('stored path from the old base is recomputed', () => { pm.expect(rows[1].repathed).to.be.true; pm.expect(rows[1].path[0]).to.eql('hr_master.mst_biodata'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"rows\": [\n        { \"tabel\": \"hr_master.mst_biodata\", \"kolum\": \"nama\" },\n        { \"tabel\": \"payroll.trn_gaji_final\", \"kolum\": \"total_thp\", \"tabel_referensi\": \"hr_master.mst_biodata;payroll.trn_gaji_final\", \"foreign_key\": \"nik;nik=nik\" }\n    ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/get_report_tree", "host": ["{{baseUrl}}"], "path": ["get_report_tree"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Preview",
+      "item": [
+        {
+          "name": "Preview - echo back the tree rows",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('200 + success', () => { pm.response.to.have.status(200); pm.expect(json.success).to.be.true; });",
+            "pm.test('one column per row, no repath', () => { pm.expect(json.data.columns.length).to.eql(2); pm.expect(json.data.rows.every(r => !r.repathed)).to.be.true; });",
+            "pm.test('page shape', () => { pm.expect(json.data.data.length).to.be.at.most(5); pm.expect(json.data.has_more).to.be.a('boolean'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"page\": 1,\n    \"limit\": 5,\n    \"rows\": {{treeRows}}\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/report_preview", "host": ["{{baseUrl}}"], "path": ["report_preview"] }
+          }
+        },
+        {
+          "name": "Preview - value, hub, sum and distinct columns",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('200 + success', () => { pm.response.to.have.status(200); pm.expect(json.success).to.be.true; });",
+            "pm.test('aggregate per column', () => pm.expect(json.data.columns.map(c => c.aggregate)).to.eql(['value', 'value', 'value', 'sum', 'sum', 'distinct']));",
+            "pm.test('distinct cells are arrays', () => json.data.data.forEach(r => pm.expect(r.c5).to.be.an('array')));",
+            "pm.test('bad column becomes a warning', () => pm.expect(json.data.warnings.length).to.eql(1));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"page\": 1,\n    \"limit\": 10,\n    \"rows\": [\n        { \"tabel\": \"payroll.trn_bpjs_kes\", \"kolum\": \"nomor_member\" },\n        { \"tabel\": \"hr_master.mst_biodata\", \"kolum\": \"nama\" },\n        { \"tabel\": \"hr_master.mst_biodata\", \"kolum\": \"nama\", \"tabel_referensi\": \"hr_master.mst_biodata\", \"foreign_key\": \"created_by\" },\n        { \"tabel\": \"payroll.trn_gaji_final\", \"kolum\": \"total_thp\" },\n        { \"tabel\": \"payroll.trn_gaji_final\", \"kolum\": \"rapel\" },\n        { \"tabel\": \"payroll.trn_gaji_final\", \"kolum\": \"id_detail_perusahaan\" },\n        { \"tabel\": \"hr_master.mst_biodata\", \"kolum\": \"no_such_column\" }\n    ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/report_preview", "host": ["{{baseUrl}}"], "path": ["report_preview"] }
+          }
+        },
+        {
+          "name": "Preview - page 2",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('page echoed', () => { pm.expect(json.data.page).to.eql(2); pm.expect(json.data.limit).to.eql(5); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"page\": 2,\n    \"limit\": 5,\n    \"rows\": {{treeRows}}\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/report_preview", "host": ["{{baseUrl}}"], "path": ["report_preview"] }
+          }
+        },
+        {
+          "name": "Preview - no rows (expect 400)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400 rows is required!', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().message).to.eql('rows is required!'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"rows\": []\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/report_preview", "host": ["{{baseUrl}}"], "path": ["report_preview"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Templates (tree-built)",
+      "item": [
+        {
+          "name": "Insert template",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+              "pm.collectionVariables.set('runId', Date.now());"
+            ] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "const json = pm.response.json();",
+              "pm.test('200 created', () => { pm.response.to.have.status(200); pm.expect(json.message).to.eql('Template report created successfully'); });",
+              "pm.collectionVariables.set('templateId', json.data.id);"
+            ] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"nama\": \"pm test {{runId}}\",\n    \"rows\": [\n        { \"tabel\": \"payroll.trn_bpjs_kes\", \"kolum\": \"nomor_member\" },\n        { \"tabel\": \"hr_master.mst_biodata\", \"kolum\": \"nama\" },\n        { \"tabel\": \"payroll.trn_gaji_final\", \"kolum\": \"total_thp\" }\n    ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/insert_template_report", "host": ["{{baseUrl}}"], "path": ["insert_template_report"] }
+          }
+        },
+        {
+          "name": "Insert same nama (expect 400)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400 nama already exists!', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().message).to.eql('nama already exists!'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"nama\": \"pm test {{runId}}\",\n    \"rows\": [ { \"tabel\": \"payroll.trn_bpjs_kes\", \"kolum\": \"nomor_member\" } ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/insert_template_report", "host": ["{{baseUrl}}"], "path": ["insert_template_report"] }
+          }
+        },
+        {
+          "name": "Insert bad column (expect 400, save is strict)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400 names the bad row', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().message).to.include('table or column not found'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"nama\": \"pm bad {{runId}}\",\n    \"rows\": [ { \"tabel\": \"payroll.trn_bpjs_kes\", \"kolum\": \"nope\" } ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/insert_template_report", "host": ["{{baseUrl}}"], "path": ["insert_template_report"] }
+          }
+        },
+        {
+          "name": "List templates",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('200 + contains the new template', () => { pm.response.to.have.status(200); pm.expect(json.data.map(t => String(t.id))).to.include(String(pm.collectionVariables.get('templateId'))); });"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/get_template_report?text=pm test", "host": ["{{baseUrl}}"], "path": ["get_template_report"], "query": [{ "key": "text", "value": "pm test" }] }
+          }
+        },
+        {
+          "name": "Load template",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('200 + 3 valid rows with stored paths', () => {",
+            "    pm.response.to.have.status(200);",
+            "    pm.expect(json.data.rows.length).to.eql(3);",
+            "    pm.expect(json.data.rows.every(r => r.valid && r.reachable)).to.be.true;",
+            "    pm.expect(json.data.rows[2].foreign_key).to.eql('nik;nik=nik');",
+            "});"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/get_template_report_detail?id={{templateId}}", "host": ["{{baseUrl}}"], "path": ["get_template_report_detail"], "query": [{ "key": "id", "value": "{{templateId}}" }] }
+          }
+        },
+        {
+          "name": "Preview template by id",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('200 + total_thp summed', () => { pm.response.to.have.status(200); pm.expect(json.data.columns[2].aggregate).to.eql('sum'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"id_trn_template_report\": \"{{templateId}}\",\n    \"page\": 1,\n    \"limit\": 5\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/report_preview", "host": ["{{baseUrl}}"], "path": ["report_preview"] }
+          }
+        },
+        {
+          "name": "Update template (detail rows replaced)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 updated', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().message).to.eql('Template report updated successfully'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"id\": \"{{templateId}}\",\n    \"nama\": \"pm test {{runId}} v2\",\n    \"rows\": [\n        { \"tabel\": \"payroll.trn_bpjs_kes\", \"kolum\": \"nomor_member\" },\n        { \"tabel\": \"hr_master.mst_biodata\", \"kolum\": \"nama\", \"tabel_referensi\": \"hr_master.mst_biodata\", \"foreign_key\": \"nik\" }\n    ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/update_template_report", "host": ["{{baseUrl}}"], "path": ["update_template_report"] }
+          }
+        },
+        {
+          "name": "Load after update",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('new nama, 2 rows', () => { pm.expect(json.data.nama).to.include('v2'); pm.expect(json.data.rows.length).to.eql(2); });"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/get_template_report_detail?id={{templateId}}", "host": ["{{baseUrl}}"], "path": ["get_template_report_detail"], "query": [{ "key": "id", "value": "{{templateId}}" }] }
+          }
+        },
+        {
+          "name": "Delete template",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 deleted', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().message).to.eql('Template report deleted successfully'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"id\": \"{{templateId}}\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/delete_template_report", "host": ["{{baseUrl}}"], "path": ["delete_template_report"] }
+          }
+        },
+        {
+          "name": "Load after delete (expect 400 not found)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400 Template report not found', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().message).to.eql('Template report not found'); });"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/get_template_report_detail?id={{templateId}}", "host": ["{{baseUrl}}"], "path": ["get_template_report_detail"], "query": [{ "key": "id", "value": "{{templateId}}" }] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Custom SQL templates (needs report_builder_sql.create)",
+      "item": [
+        {
+          "name": "Insert custom SQL template",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+              "if (!pm.collectionVariables.get('runId')) pm.collectionVariables.set('runId', Date.now());"
+            ] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "const json = pm.response.json();",
+              "pm.test('200 created', () => { pm.response.to.have.status(200); pm.expect(json.message).to.eql('Template report created successfully'); });",
+              "pm.collectionVariables.set('sqlTemplateId', json.data.id);"
+            ] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"action\": \"insert\",\n    \"nama\": \"pm test sql {{runId}}\",\n    \"sql_injection\": \"SELECT k.nik, b.nama FROM {{payrollDb}}.trn_bpjs_kes k JOIN {{hrDb}}.mst_biodata b ON b.nik = k.nik ORDER BY b.nama\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/save_template_report_sql", "host": ["{{baseUrl}}"], "path": ["save_template_report_sql"] }
+          }
+        },
+        {
+          "name": "Rejected - unprefixed table (expect 400)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400 must be schema.table', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().message).to.eql('Table mst_biodata must be written as schema.table!'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"action\": \"insert\",\n    \"nama\": \"pm bad sql {{runId}}\",\n    \"sql_injection\": \"SELECT * FROM mst_biodata\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/save_template_report_sql", "host": ["{{baseUrl}}"], "path": ["save_template_report_sql"] }
+          }
+        },
+        {
+          "name": "Rejected - LIMIT (expect 400)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400 LIMIT is not allowed!', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().message).to.eql('LIMIT is not allowed!'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"action\": \"insert\",\n    \"nama\": \"pm bad sql {{runId}}\",\n    \"sql_injection\": \"SELECT nik FROM {{hrDb}}.mst_biodata LIMIT 5\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/save_template_report_sql", "host": ["{{baseUrl}}"], "path": ["save_template_report_sql"] }
+          }
+        },
+        {
+          "name": "Rejected - system schema (expect 400)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400 schema not allowed', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().message).to.eql('Schema information_schema is not allowed!'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"action\": \"insert\",\n    \"nama\": \"pm bad sql {{runId}}\",\n    \"sql_injection\": \"SELECT * FROM information_schema.tables\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/save_template_report_sql", "host": ["{{baseUrl}}"], "path": ["save_template_report_sql"] }
+          }
+        },
+        {
+          "name": "Preview custom SQL template by id",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const json = pm.response.json();",
+            "pm.test('200 + rows in the query order, page capped', () => { pm.response.to.have.status(200); pm.expect(json.data.data.length).to.be.at.most(5); pm.expect(json.data.columns.map(c => c.key)).to.eql(['nik', 'nama']); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"id_trn_template_report\": \"{{sqlTemplateId}}\",\n    \"page\": 1,\n    \"limit\": 5\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/report_preview", "host": ["{{baseUrl}}"], "path": ["report_preview"] }
+          }
+        },
+        {
+          "name": "Update custom SQL template",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 updated', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().message).to.eql('Template report updated successfully'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"action\": \"update\",\n    \"id\": \"{{sqlTemplateId}}\",\n    \"nama\": \"pm test sql {{runId}}\",\n    \"sql_injection\": \"SELECT k.nik, b.nama FROM {{payrollDb}}.trn_bpjs_kes k JOIN {{hrDb}}.mst_biodata b ON b.nik = k.nik ORDER BY b.nik\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/save_template_report_sql", "host": ["{{baseUrl}}"], "path": ["save_template_report_sql"] }
+          }
+        },
+        {
+          "name": "Tree-style update on a SQL template (expect 400)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('400 no switching between template types', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().message).to.include('save_template_report_sql'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"id\": \"{{sqlTemplateId}}\",\n    \"nama\": \"x\",\n    \"rows\": [ { \"tabel\": \"payroll.trn_bpjs_kes\", \"kolum\": \"nomor_member\" } ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/update_template_report", "host": ["{{baseUrl}}"], "path": ["update_template_report"] }
+          }
+        },
+        {
+          "name": "Delete custom SQL template",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 deleted', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().message).to.eql('Template report deleted successfully'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n    \"action\": \"delete\",\n    \"id\": \"{{sqlTemplateId}}\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{baseUrl}}/save_template_report_sql", "host": ["{{baseUrl}}"], "path": ["save_template_report_sql"] }
+          }
+        }
+      ]
+    }
+  ]
+}
