@@ -17,3 +17,4 @@
 *.sql
 *.sql.gz
 /Database Context
+!.env.hrislocal.example
