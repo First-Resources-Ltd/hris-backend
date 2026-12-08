@@ -11,24 +11,26 @@ use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
- * The posted monthly salaries of HRIS fill the old payslip tables of the payroll database (trn_gaji_final with its lines in
- * trn_gaji_final_detail) that the ESS of the other team reads (the user, 05-12-2026). The salaries are encrypted in HRIS,
- * so they are copied, not shown through a view.
+ * The posted monthly salaries of HRIS fill the old payslip table of the payroll database (trn_gaji_final) that the ESS of the
+ * other team reads (the user, 05-12-2026): which months of an employee are posted, never an amount. The amounts stay encrypted
+ * in HRIS; ESS asks HRIS for the payslip of the logged-in employee (GET hris-ess/payslip, EssPayslip) (the user, 08-12-2026).
+ * Each run empties trn_gaji_final_detail and sets the totals of trn_gaji_final to 0, so no amount stays there from before.
  * - One payslip per employee per month: the newest Posted result of a Salary payroll. The id of a payslip is the id of the
- *   HRIS result, the id of a line the id of the HRIS result line. A result that is unposted or posted again gets another id,
- *   so each run removes the payslips that are no longer posted and adds the new ones; a payslip that did not change is left
- *   as it is and not decrypted again.
+ *   HRIS result. A result that is unposted or posted again gets another id, so each run removes the payslips that are no longer
+ *   posted and adds the new ones.
  * - The month of a payslip (tanggal_periode) is the cut-off date of that month, as the old app saves it; trn_cutoff_period gets
  *   one row per month, from the first Salary payroll of HRIS to 12 months after today, with the cut-off day of the Payroll
  *   Policy (a joiner on or after the cut-off day is paid the next month, so the old date is one day before it).
- * - The totals are counted as the old app counts them when it posts, with the settings of the old salary components
- *   (Income or Deduction, take home pay, Upah / Non Upah / Insentif Kinerja). A line HRIS shows on the other side (a negative
- *   income) is saved negative. A component the old table does not have is added from the HRIS Salary Items; the old
+ * - The amounts of a payslip (lines()) are counted as the old app counts them when it posts, with the settings of the old salary
+ *   components (Income or Deduction, take home pay, Upah / Non Upah / Insentif Kinerja). A line HRIS shows on the other side
+ *   (a negative income) is negative. A component the old table does not have is added from the HRIS Salary Items; the old
  *   components are not changed.
  */
 class LegacyPayslipSync extends LegacySync
 {
     private const PAY_TYPES = ['Upah', 'Non Upah', 'Insentif Kinerja'];
+
+    public const TOTALS = ['total_income', 'total_deduction', 'total_thp', 'total_thp_upah', 'total_thp_non_upah', 'total_thp_ik', 'total_non_thp'];
 
     public function __construct(private SalaryVault $vault, private PolicyService $policies)
     {
@@ -53,19 +55,24 @@ class LegacyPayslipSync extends LegacySync
         $have = $db->table("$p.trn_gaji_final")->pluck('nik', 'id')->mapWithKeys(fn ($nik, $id) => [(int) $id => (string) $nik])->all();
         $gone = array_keys(array_filter($have, fn (string $nik, int $id) => $fresh || ($results[$id]->employee_no ?? null) !== $nik, ARRAY_FILTER_USE_BOTH));
         $new = array_diff_key($results, array_diff_key($have, array_flip($gone)));
-        $added = $this->components($db, $p);
+        $added = $this->addComponents($db, $p);
 
         $db->statement('SET FOREIGN_KEY_CHECKS=0');
         try {
             $db->transaction(function () use ($db, $p, $gone, $new, $day) {
+                // no amount stays in the old tables (also none from an older version of this sync or from the old app)
+                $db->table("$p.trn_gaji_final_detail")->delete();
+                $db->table("$p.trn_gaji_final")->where(function ($q) {
+                    foreach (self::TOTALS as $c) {
+                        $q->orWhere($c, '!=', 0);
+                    }
+                })->update(array_fill_keys(self::TOTALS, 0));
                 foreach (array_chunk($gone, 500) as $ids) {
-                    $db->table("$p.trn_gaji_final_detail")->whereIn('id_trn_gaji', $ids)->delete();
                     $db->table("$p.trn_gaji_final")->whereIn('id', $ids)->delete();
                 }
-                $components = $db->table("$p.mst_komponen_gaji")->get(['kode', 'iod', 'tipe_pembayaran', 'take_home_pay'])->keyBy(fn ($c) => mb_strtoupper((string) $c->kode))->all();
                 $places = $this->places();
                 foreach (array_chunk($new, 200, true) as $part) {
-                    $this->copy($db, $p, $part, $components, $places, $day);
+                    $this->copy($db, $p, $part, $places, $day);
                 }
             });
         } finally {
@@ -76,11 +83,12 @@ class LegacyPayslipSync extends LegacySync
             "$p.trn_gaji_final (removed)" => count($gone)];
     }
 
-    /** @return array<int, object> the newest Posted Salary result of each employee and month, by result id */
-    private function posted(): array
+    /** @return array<int, object> the newest Posted Salary result of each employee and month (of one employee when given), by result id */
+    public function posted(?int $employeeId = null): array
     {
         $rows = DB::connection('hris')->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->join('employees as e', 'e.id', '=', 'r.employee_id')
-            ->where('p.type', 'Salary')->where('r.status', 'Posted')->where('e.employee_no', 'not like', EmployeeScope::UNPOSTED.'%')->orderBy('r.id')
+            ->where('p.type', 'Salary')->where('r.status', 'Posted')->where('e.employee_no', 'not like', EmployeeScope::UNPOSTED.'%')
+            ->when($employeeId !== null, fn ($q) => $q->where('r.employee_id', $employeeId))->orderBy('r.id')
             ->get(['r.id', 'r.employee_id', 'p.period', 'r.company_code', 'r.physical_location_code', 'r.department_code', 'r.job_title_code', 'r.job_level_code',
                 'r.employee_type_code', 'r.join_date', 'r.resign_date', 'r.posted_at', 'e.employee_no', 'e.join_date as employee_join',
                 'e.physical_location_code as employee_location', 'e.department_code as employee_department']);
@@ -108,14 +116,14 @@ class LegacyPayslipSync extends LegacySync
         return $rows;
     }
 
-    /** the old cut-off date of a month: the day before the cut-off day of the Payroll Policy */
-    private function cutoff(string $month, int $day): string
+    /** the old cut-off date of a month (Y-m): the day before the cut-off day of the Payroll Policy */
+    public function cutoff(string $month, int $day): string
     {
         return $month.'-'.sprintf('%02d', min((int) date('t', strtotime("$month-01")), max(1, $day - 1)));
     }
 
     /** Adds the HRIS Salary Items the old component table does not have. @return int how many were added */
-    private function components(ConnectionInterface $db, string $p): int
+    private function addComponents(ConnectionInterface $db, string $p): int
     {
         $have = array_flip(array_map('mb_strtoupper', $db->table("$p.mst_komponen_gaji")->pluck('kode')->map(fn ($k) => (string) $k)->all()));
         $rows = [];
@@ -154,29 +162,53 @@ class LegacyPayslipSync extends LegacySync
         return [$detail, $positions];
     }
 
-    /** Writes the payslips of some results with their lines and totals. */
-    private function copy(ConnectionInterface $db, string $p, array $results, array $components, array $places, int $day): void
+    /**
+     * The salary components of the old table by upper-case code (nama, iod, tipe_pembayaran, take_home_pay). Read also while the
+     * sync is off (HRIS_LEGACY), because ESS shows the payslip with these settings; empty when the old table cannot be read,
+     * then a line counts by its HRIS kind.
+     *
+     * @return array<string, object>
+     */
+    public function components(): array
     {
-        [$detail, $positions] = $places;
-        $lines = DB::connection('hris')->table('payroll_result_lines')->whereIn('result_id', array_keys($results))->whereIn('kind', ['Income', 'Deduction', 'Tax', 'Employer'])
+        $p = config('hris_legacy.payroll');
+        try {
+            return DB::connection(config('hris_legacy.connection'))->table("$p.mst_komponen_gaji")->get(['kode', 'nama', 'iod', 'tipe_pembayaran', 'take_home_pay'])
+                ->keyBy(fn ($c) => mb_strtoupper((string) $c->kode))->all();
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * The decrypted lines of some results and their totals, as the old app counts them.
+     *
+     * @param  array<int, object>  $results  by result id (employee_id is used)
+     * @param  array<string, object>  $components  components()
+     * @return array<int, array{lines: array<int, array{id: int, code: string, deduction: bool, thp: bool, amount: int}>, totals: array<string, int>}>
+     */
+    public function lines(array $results, array $components): array
+    {
+        $all = DB::connection('hris')->table('payroll_result_lines')->whereIn('result_id', array_keys($results))->whereIn('kind', ['Income', 'Deduction', 'Tax', 'Employer'])
             ->orderBy('result_id')->orderBy('line_no')->get(['id', 'result_id', 'item_code', 'kind', 'amount_encrypted'])->groupBy('result_id');
-        $heads = $rows = [];
+        $out = [];
         foreach ($results as $id => $r) {
             $purpose = SalaryVault::purpose('payroll_result_lines.amount', $r->employee_id);
             $sum = array_fill_keys(['in', 'out', 'in_thp', 'out_thp', 'in_upah', 'out_upah', 'in_nu', 'out_nu', 'in_ik', 'out_ik', 'in_non', 'out_non'], 0);
-            foreach ($lines[$id] ?? [] as $l) {
+            $lines = [];
+            foreach ($all[$id] ?? [] as $l) {
                 $code = (string) $l->item_code;
                 $c = $components[mb_strtoupper($code)] ?? null;
                 $amount = (int) round((float) $this->vault->open($purpose, $l->amount_encrypted));
-                $out = in_array($l->kind, ['Deduction', 'Tax'], true);
-                $deduction = $c ? $c->iod === 'Deduction' : $out;
+                $minus = in_array($l->kind, ['Deduction', 'Tax'], true);
+                $deduction = $c ? $c->iod === 'Deduction' : $minus;
                 // a line on the other side of its component (a negative income) is negative, so the old totals stay right
-                $upah = $out === $deduction ? $amount : -$amount;
-                $rows[] = ['id' => (int) $l->id, 'id_trn_gaji' => $id, 'kode_komponen_gaji' => mb_substr($code, 0, 10), 'upah' => $upah, 'sk_gaji' => 0,
-                    'created_at' => $this->now, 'updated_at' => $this->now];
+                $upah = $minus === $deduction ? $amount : -$amount;
+                $thp = $c ? (int) $c->take_home_pay === 1 : $l->kind !== 'Employer';
+                $lines[] = ['id' => (int) $l->id, 'code' => $code, 'deduction' => $deduction, 'thp' => $thp, 'amount' => $upah];
                 $side = $deduction ? 'out' : 'in';
                 $sum[$side] += $upah;
-                if ($c ? (int) $c->take_home_pay === 1 : $l->kind !== 'Employer') {
+                if ($thp) {
                     $sum[$side.'_thp'] += $upah;
                     $type = ['Upah' => 'upah', 'Non Upah' => 'nu', 'Insentif Kinerja' => 'ik'][$c->tipe_pembayaran ?? 'Upah'] ?? 'upah';
                     $sum[$side.'_'.$type] += $upah;
@@ -184,18 +216,27 @@ class LegacyPayslipSync extends LegacySync
                     $sum[$side.'_non'] += $upah;
                 }
             }
+            $out[$id] = ['lines' => $lines, 'totals' => ['total_income' => $sum['in_thp'], 'total_deduction' => $sum['out_thp'], 'total_thp' => $sum['in_thp'] - $sum['out_thp'],
+                'total_thp_upah' => $sum['in_upah'] - $sum['out_upah'], 'total_thp_non_upah' => $sum['in_nu'] - $sum['out_nu'], 'total_thp_ik' => $sum['in_ik'] - $sum['out_ik'],
+                'total_non_thp' => $sum['in_non'] - $sum['out_non']]];
+        }
+
+        return $out;
+    }
+
+    /** Writes the payslips of some results: which month is posted, with the totals 0 (the amounts stay in HRIS). */
+    private function copy(ConnectionInterface $db, string $p, array $results, array $places, int $day): void
+    {
+        [$detail, $positions] = $places;
+        $heads = [];
+        foreach ($results as $id => $r) {
             $heads[] = ['id' => $id, 'nik' => $r->employee_no, 'tanggal_posting' => $r->posted_at ? substr((string) $r->posted_at, 0, 10) : null,
                 'tanggal_periode' => $this->cutoff($r->period, $day), 'tanggal_bergabung' => $r->join_date ?? $r->employee_join ?? '1900-01-01', 'tanggal_resign' => $r->resign_date,
                 'id_detail_perusahaan' => $detail[$r->company_code.'|'.$r->physical_location_code] ?? 0,
                 'id_trn_posisi' => $positions[$r->department_code.'|'.$r->job_title_code] ?? $positions['|'.$r->job_title_code] ?? 0,
                 'kode_tingkat_jabatan' => mb_substr((string) $r->job_level_code, 0, 3), 'kode_tipe_karyawan' => mb_substr((string) $r->employee_type_code, 0, 5),
-                'total_income' => $sum['in_thp'], 'total_deduction' => $sum['out_thp'], 'total_thp' => $sum['in_thp'] - $sum['out_thp'],
-                'total_thp_upah' => $sum['in_upah'] - $sum['out_upah'], 'total_thp_non_upah' => $sum['in_nu'] - $sum['out_nu'], 'total_thp_ik' => $sum['in_ik'] - $sum['out_ik'],
-                'total_non_thp' => $sum['in_non'] - $sum['out_non'], 'rapel' => 0, 'is_pph_21_final' => 0, 'created_at' => $this->now, 'updated_at' => $this->now];
+                'rapel' => 0, 'is_pph_21_final' => 0, 'created_at' => $this->now, 'updated_at' => $this->now] + array_fill_keys(self::TOTALS, 0);
         }
         $db->table("$p.trn_gaji_final")->insert($heads);
-        foreach (array_chunk($rows, 500) as $chunk) {
-            $db->table("$p.trn_gaji_final_detail")->insert($chunk);
-        }
     }
 }

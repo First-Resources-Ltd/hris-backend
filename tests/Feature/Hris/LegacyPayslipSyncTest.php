@@ -7,7 +7,10 @@ use App\Services\Hris\HrisTime;
 use App\Services\Hris\SalaryVault;
 use Illuminate\Support\Facades\DB;
 
-/** The posted monthly salaries of HRIS fill the old payslip tables the ESS of the other team reads (the user, 05-12-2026). People, codes and amounts are made up. */
+/**
+ * The posted monthly salaries of HRIS fill the old payslip table the ESS of the other team reads (the user, 05-12-2026), without any
+ * amount; ESS asks HRIS for the own payslip (hris-ess/payslip, the user 08-12-2026). People, codes and amounts are made up.
+ */
 class LegacyPayslipSyncTest extends HrisTestCase
 {
     private const P = 'test_legacy_payslip';
@@ -94,8 +97,14 @@ class LegacyPayslipSyncTest extends HrisTestCase
         // as the imported payroll history: no location and department
         DB::connection('hris')->table('payroll_results')->where('id', $oct)->update(['physical_location_code' => null, 'department_code' => null]);
 
+        // an amount from before (an older sync or the old app) does not stay
+        $db0 = DB::connection('hris');
+        $db0->table(self::P.'.trn_gaji_final')->insert(['id' => 999999, 'nik' => 'OLD', 'tanggal_periode' => '2025-01-15', 'tanggal_bergabung' => '2020-01-01',
+            'id_detail_perusahaan' => 0, 'id_trn_posisi' => 0, 'kode_tingkat_jabatan' => 'C1', 'kode_tipe_karyawan' => 'PMN', 'total_thp' => 7000000]);
+        $db0->table(self::P.'.trn_gaji_final_detail')->insert(['id_trn_gaji' => 999999, 'kode_komponen_gaji' => 'I01', 'upah' => 7000000]);
+
         $count = app(LegacyPayslipSync::class)->run();
-        $this->assertSame([1, 2, 2, 0], [$count[self::P.'.mst_komponen_gaji (added)'], $count[self::P.'.trn_gaji_final'], $count[self::P.'.trn_gaji_final (added)'],
+        $this->assertSame([1, 2, 2, 1], [$count[self::P.'.mst_komponen_gaji (added)'], $count[self::P.'.trn_gaji_final'], $count[self::P.'.trn_gaji_final (added)'],
             $count[self::P.'.trn_gaji_final (removed)']]);
 
         $db = DB::connection('hris');
@@ -109,12 +118,11 @@ class LegacyPayslipSyncTest extends HrisTestCase
             [$h->nik, $h->tanggal_posting, $h->tanggal_periode, (int) $h->periode, $h->tanggal_bergabung, $h->kode_tingkat_jabatan, $h->kode_tipe_karyawan]);
         $this->assertGreaterThan(0, (int) $h->id_detail_perusahaan);
         $this->assertGreaterThan(0, (int) $h->id_trn_posisi);
-        // totals as the old app counts them: I60 is not take home pay, X99 is Non Upah, I07 shown as a deduction is a negative income
-        $this->assertSame([10300000, 500000, 9800000, 9300000, 500000, 0, 100000], array_map('intval', [$h->total_income, $h->total_deduction, $h->total_thp,
+        // no amount in the old tables: the totals are 0 and there are no lines
+        $this->assertSame(array_fill(0, 7, 0), array_map('intval', [$h->total_income, $h->total_deduction, $h->total_thp,
             $h->total_thp_upah, $h->total_thp_non_upah, $h->total_thp_ik, $h->total_non_thp]));
-        $d = $db->table(self::P.'.trn_gaji_final_detail')->where('id_trn_gaji', $slip)->orderBy('id')->get();
-        $this->assertSame([['I01', 10000000], ['X99', 500000], ['I07', -200000], ['D04', 300000], ['D03', 200000], ['I60', 100000]],
-            $d->map(fn ($r) => [$r->kode_komponen_gaji, (int) $r->upah])->all());
+        $this->assertSame(0, $db->table(self::P.'.trn_gaji_final_detail')->count());
+        $this->assertSame(0, (int) $db->table(self::P.'.trn_gaji_final')->where('total_thp', '!=', 0)->count());
         $o = $db->table(self::P.'.trn_gaji_final')->where('id', $oct)->first();
         // the place of the employee now
         $this->assertSame(['2026-10-15', (int) $h->id_detail_perusahaan, (int) $h->id_trn_posisi], [$o->tanggal_periode, (int) $o->id_detail_perusahaan, (int) $o->id_trn_posisi]);
@@ -129,19 +137,77 @@ class LegacyPayslipSyncTest extends HrisTestCase
         // fresh: every payslip is written again, with the same ids
         $fresh = app(LegacyPayslipSync::class)->run(true);
         $this->assertSame([2, 2], [$fresh[self::P.'.trn_gaji_final (added)'], $fresh[self::P.'.trn_gaji_final (removed)']]);
-        $this->assertSame(7, $db->table(self::P.'.trn_gaji_final_detail')->count());
+        $this->assertSame(0, $db->table(self::P.'.trn_gaji_final_detail')->count());
 
         // unposted in HRIS: the payslip and its lines leave the old tables
         $db->table('payroll_results')->where('id', $slip)->update(['status' => 'Processed']);
         $this->assertSame(1, app(LegacyPayslipSync::class)->run()[self::P.'.trn_gaji_final (removed)']);
         $this->assertSame([$oct], $db->table(self::P.'.trn_gaji_final')->pluck('id')->map(fn ($v) => (int) $v)->all());
-        $this->assertSame(0, $db->table(self::P.'.trn_gaji_final_detail')->where('id_trn_gaji', $slip)->count());
 
         // posted again (a new revision): the new payslip of the month
         $db->table('payroll_results')->where('id', $slip)->update(['status' => 'Replaced']);
         $newer = $this->payrollResult($nov, 'E1', 'Posted', [['I01', 'Income', '11000000']], 3);
         $this->assertSame(1, app(LegacyPayslipSync::class)->run()[self::P.'.trn_gaji_final (added)']);
-        $this->assertSame(11000000, (int) $db->table(self::P.'.trn_gaji_final')->where('id', $newer)->value('total_thp'));
+        $this->assertSame('E1', $db->table(self::P.'.trn_gaji_final')->where('id', $newer)->value('nik'));
+    }
+
+    /**
+     * ESS asks HRIS for the own payslip with the ESS login (the user, 08-12-2026): the same numbers as the old copy gave,
+     * only for the logged-in employee, the bank account masked.
+     */
+    public function test_ess_gets_the_own_payslip_from_hris(): void
+    {
+        $db = DB::connection('hris');
+        \Illuminate\Support\Facades\Schema::connection('hris')->dropIfExists('personal_access_token');
+        \Illuminate\Support\Facades\Schema::connection('hris')->create('personal_access_token', function ($t) {
+            $t->id();
+            $t->string('name');
+            $t->string('nik')->nullable();
+            $t->string('token', 64);
+            $t->timestamp('expires_at')->nullable();
+        });
+        $key = random_bytes(32);
+        config(['hris_bridge.enabled' => true, 'hris_bridge.users_connection' => 'hris', 'hris_bridge.users_key' => 'base64:'.base64_encode($key)]);
+        $token = function (string $nik, string $app = 'ess_mobile') use ($db, $key): string {
+            $plain = bin2hex(random_bytes(20));
+            $id = $db->table('personal_access_token')->insertGetId(['name' => $app, 'nik' => $nik, 'token' => $plain, 'expires_at' => null]);
+
+            return $id.'|'.(new \Illuminate\Encryption\Encrypter($key, 'AES-256-CBC'))->encryptString($plain);
+        };
+        try {
+            $nov = $this->payrollRun('Salary', '2026-11');
+            $this->payrollResult($nov, 'E1', 'Posted', [['I01', 'Income', '10000000'], ['X99', 'Income', '500000'], ['I07', 'Deduction', '200000'], ['D04', 'Tax', '300000'],
+                ['D03', 'Deduction', '200000'], ['I60', 'Employer', '100000'], ['INFO', 'Information', '1']]);
+            $this->payrollResult($nov, 'E2', 'Processed', [['I01', 'Income', '9000000']]);
+            app(LegacyPayslipSync::class)->run();   // adds X99 to the old components
+            $db->table('master_records')->insert(['collection' => '/bank', 'record_key' => 'BK1', 'name' => 'Bank Satu', 'status' => 'Active', 'data' => '{}', 'created_at' => HrisTime::now()]);
+            $db->table('employee_bank_accounts')->insert(['employee_id' => $this->emp['E1'], 'bank_code' => 'BK1', 'account_encrypted' => 'x', 'account_hash' => 'h', 'account_last4' => '4321',
+                'account_holder' => 'Person E1', 'is_active' => 1, 'effective_from' => '2020-01-15', 'created_at' => HrisTime::now()]);
+            $get = fn (string $nik, string $q, string $app = 'ess_mobile') => $this->withHeaders(['Authorization' => 'Bearer '.$token($nik, $app)])->getJson('/hris-ess/payslip?'.$q);
+
+            $r = $get('E1', 'year=2026&month=11')->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+            $d = $r->json('data');
+            $this->assertSame(['2026-11-15', '2026-11-26', 10300000, 500000, 9800000], [$d['periode'], $d['tanggal_posting'], $d['total_income'], $d['total_deduction'], $d['total_thp']]);
+            // I60 is not take home pay; I07 shown as a deduction is a negative income; sorted by code
+            $this->assertSame([['I01', 'Basic Salary', 10000000], ['I07', 'Rapel (+)', -200000], ['X99', 'Transport HRIS', 500000]],
+                array_map(fn ($x) => [$x['kode'], $x['nama'], $x['upah']], $d['income']));
+            $this->assertSame([['D03', 200000], ['D04', 300000]], array_map(fn ($x) => [$x['kode'], $x['upah']], $d['deduction']));
+            $this->assertSame('Bank Satu - Person E1 ****4321', $d['bank']);
+            // the same while the sync of the old databases is off: the component settings are still read
+            config(['hris_legacy.enabled' => false]);
+            $this->assertSame($d, $get('E1', 'year=2026&month=11')->assertOk()->json('data'));
+            config(['hris_legacy.enabled' => true]);
+            // a month without a payslip shows the month before (once); two months later: none
+            $this->assertSame('2026-11-15', $get('E1', 'year=2026&month=12')->assertOk()->json('data.periode'));
+            $this->assertNull($get('E1', 'year=2027&month=1')->assertOk()->json('data'));
+            // only the own payslip: E2 has no posted one; a wrong month; the HR web login is not an ESS login
+            $this->assertNull($get('E2', 'year=2026&month=11')->assertOk()->json('data'));
+            $get('E1', 'year=2026&month=13')->assertStatus(422);
+            $get('E1', 'year=2026&month=11', 'hris_web')->assertStatus(401);
+            $this->getJson('/hris-ess/payslip?year=2026&month=11')->assertStatus(401);
+        } finally {
+            \Illuminate\Support\Facades\Schema::connection('hris')->dropIfExists('personal_access_token');
+        }
     }
 
     public function test_the_command_does_nothing_while_the_old_databases_are_off(): void

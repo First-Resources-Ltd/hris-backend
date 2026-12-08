@@ -31,7 +31,7 @@ class Engine
         try {
             $e = $this->data->employee($employeeId, $p);
             $x = $this->withFinalTax($e, $p, $this->monthly($e, $p));
-            $plan = $this->data->rules->plan($e['join'], $e['resign'], $p);
+            $plan = $this->plan($e, $p);
             $x['prorate'] = Q::round(Q::add($plan['now'], $plan['carry']), 4);
             $x['pr'] = $plan;
 
@@ -109,11 +109,30 @@ class Engine
         }
     }
 
+    /**
+     * The share of this month and of last month. Someone who joined last month before the cut-off day, but was entered after
+     * the salary of last month was posted, gets the days of last month now (as the old HRIS; the user, 08-12-2026).
+     */
+    private function plan(array $e, string $p): array
+    {
+        $rules = $this->data->rules;
+        $plan = $rules->plan($e['join'], $e['resign'], $p);
+        $before = Rules::month($p, -1);
+        // only in the same year: the results of last year are not loaded
+        if (! $rules->full && Q::zero($plan['carry']) && ! $plan['deferred'] && substr((string) $e['join'], 0, 7) === $before && substr($before, 0, 4) === substr($p, 0, 4)
+            && $this->data->monthPosted($before) && $this->data->posted($e['id'], $before) === null) {
+            $plan['carry'] = $rules->share($e['join'], $e['resign'], $before);
+            $plan['missed'] = true;
+        }
+
+        return $plan;
+    }
+
     /** The month with the monthly tax rate. $e has the salary and the job of the month that is calculated. */
     private function monthly(array $e, string $p): array
     {
         $rules = $this->data->rules;
-        $plan = $rules->plan($e['join'], $e['resign'], $p);
+        $plan = $this->plan($e, $p);
         $comp = $this->items($e, $p, $plan);
         $bonus = $this->data->bonusCodes();
         foreach ($this->data->other($e['id'], $p) as [$code, $amount]) {
@@ -133,8 +152,14 @@ class Engine
         $x['cat'] = Tax::category($x['ptkp']);
         $x['dt'] = $this->data->borneByCompany($e['id'], $p);
         $x['loan'] = Q::n(0);
+        $x['loans'] = [];
         foreach ($this->data->loans($e['id']) as $l) {
-            $x['loan'] = Q::add($x['loan'], LoanSchedule::at($l, $p)['due']);
+            $due = LoanSchedule::at($l, $p)['due'];
+            $x['loan'] = Q::add($x['loan'], $due);
+            // the slip shows the loans per salary item (D01 Pinjaman Perusahaan, D02 Pinjaman Koperasi), as the old HRIS
+            if (! Q::zero($due)) {
+                $x['loans'][$l['item'] ?? 'D01'] = Q::add($x['loans'][$l['item'] ?? 'D01'] ?? 0, $due);
+            }
         }
         $fixed = $this->exceptions($e, $p, $x);
         $this->bpjs($e, $p, $x, $fixed);
@@ -190,11 +215,22 @@ class Engine
             }
         }
         $out = [];
+        $whole = $this->data->unprorated($p);
+        // Salary by Schedule: the amount of the schedule is paid as it is, never prorated again (as the old HRIS; e.g. a schedule of
+        // 3,225,806 for the last 20 days, or 20,000,000 from the first month after joining; the user, 08-12-2026)
+        foreach ($scheduled as [$code]) {
+            if (! $this->data->isIndividual($code)) {
+                $whole[$code] = true;
+            }
+        }
         foreach ($comp as [$code, $amount]) {
             if ($code === $rules->tp || $code === $rules->ik) {
                 $amount = Q::round($this->allowance($e, $code, (int) substr($p, 0, 4))[$p]['paid'] ?? 0);
             } elseif ($code === $rules->bpc) {
                 continue;
+            } elseif (isset($whole[$code]) && ! $this->data->isDeduction($code)) {
+                // criteria with Prorate = No (e.g. Biaya Sparepart by schedule): the whole amount in a paid month (as the old HRIS)
+                $amount = Q::pos($factor) ? $amount : Q::n(0);
             } elseif ($rules->policy['pr_comp'] !== 'Basic salary only' && $this->data->item($code) && ! $this->data->isDeduction($code)) {
                 $amount = Q::round(Q::mul($amount, $factor));
             } else {
@@ -456,14 +492,16 @@ class Engine
         $x['thp'] = Q::add(Q::sub($x['gross'], $x['kesE'], $x['tkE'], $x['dt'] ? 0 : $x['pph'], $x['loan'], $x['ded']), $x['thrPay'] ?? 0);
     }
 
-    /** December and the resign month: the tax of the year minus what was already paid. */
+    /** December, the resign month and the last month before a move to another company: the tax of the year minus what was already paid. */
     private function withFinalTax(array $e, string $p, array $x): array
     {
         $year = substr($p, 0, 4);
         $m = (int) substr($p, 5, 2);
         $leaving = $this->data->termination($e['id'], $year);
         $resigned = substr((string) ($e['resign'] ?: ($leaving['date'] ?? '')), 0, 7) === $p;
-        if ($m !== 12 && ! $resigned) {
+        // a move to another company in the group ends the tax period at the old one, which gives the final tax (as the old HRIS; the user, 08-12-2026)
+        $moving = $m !== 12 && ! $resigned && $this->data->leavesCompany($e['id'], $p);
+        if ($m !== 12 && ! $resigned && ! $moving) {
             return $x;
         }
         $first = str_starts_with((string) $e['join'], $year) ? (int) substr($e['join'], 5, 2) : 1;
@@ -474,7 +512,7 @@ class Engine
             $months[] = $this->paidMonth($e, sprintf('%s-%02d', $year, $k), null);
         }
         $months[] = $this->paidMonth($e, $p, $x);
-        $reason = $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : 'December';
+        $reason = $resigned ? (($leaving['death'] ?? false) ? 'Death' : 'Resign') : ($moving ? 'Transfer' : 'December');
         $f = $this->data->tax->yearly($months, $this->data->taxMonths($e, (int) $year, $first, $m, array_column($months, 'bruto')), $x['ptkp'], $reason);
         // the THR of this month already paid its own tax: it is taken off the last tax like the tax of the other months (as Blue; the user, 04-12-2026)
         $thrTax = $this->data->thr($e['id'], $p, false)['tax'];
@@ -524,6 +562,7 @@ class Engine
         $year = substr($p, 0, 4);
         $m = (int) substr($p, 5, 2);
         $first = str_starts_with((string) $e['join'], $year) ? (int) substr($e['join'], 5, 2) : 1;
+        $first = max($first, $this->data->companyMonth($e['id'], $p) ?? 1);
         $any = $up($method);
         $rows = [];
         for ($k = $first; $k < $m; $k++) {

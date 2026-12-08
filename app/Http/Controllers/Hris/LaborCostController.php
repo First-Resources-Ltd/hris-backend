@@ -352,7 +352,7 @@ class LaborCostController extends HrisController
     {
         $v = $this->filters($request, ['group' => ['nullable', 'in:cost_center,company,department,location']]);
 
-        return $this->paged($request, 'report', $v, fn () => $this->reportAll($request, $v));
+        return $this->sealedPage($request, 'report', $v, fn () => $this->reportAll($request, $v));
     }
 
     /** The employees of one row of the report, paged; see employeesAll. */
@@ -361,7 +361,7 @@ class LaborCostController extends HrisController
         $v = $this->filters($request, ['group' => ['nullable', 'in:cost_center,company,department,location'], 'code' => ['present', 'nullable', 'string', 'max:50'],
             'source' => ['nullable', 'in:Allocation,Department'], 'search' => ['nullable', 'string', 'max:100']]);
 
-        return $this->paged($request, 'employees', $v, fn () => $this->employeesAll($request, $v));
+        return $this->sealedPage($request, 'employees', $v, fn () => $this->employeesAll($request, $v));
     }
 
     /** The payroll journal of a month, paged; see journalAll. */
@@ -369,7 +369,7 @@ class LaborCostController extends HrisController
     {
         $v = $this->filters($request);
 
-        return $this->paged($request, 'journal', $v, fn () => $this->journalAll($request, $v));
+        return $this->sealedPage($request, 'journal', $v, fn () => $this->journalAll($request, $v));
     }
 
     /**
@@ -377,7 +377,7 @@ class LaborCostController extends HrisController
      * export do not read every payroll result again (10,000 employees). Any change of the results, the setup, the employees
      * or the access of the user gives another key.
      */
-    private function paged(Request $request, string $what, array $v, callable $make)
+    private function sealedPage(Request $request, string $what, array $v, callable $make)
     {
         $me = $this->user($request);
         $db = $this->db();

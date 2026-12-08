@@ -32,7 +32,9 @@ class LegacyFullImport
 
     /** old column => field of the form (the reverse of the bridge to the old HRIS) */
     private const RENAME = ['kode_grup_tingkat_jabatan' => 'kode_jl_group', 'kode_tingkat_jabatan_awal' => 'level_start', 'kode_tingkat_jabatan_akhir' => 'level_end',
-        'parent' => 'parent_code', 'kode_lokasi_grup' => 'kode_lokasi_group'];
+        'parent' => 'parent_code', 'kode_lokasi_grup' => 'kode_lokasi_group',
+        // mst_pinjaman_komponen_gaji: the loan type (lost before, so only one row per item came over; found 08-12-2026)
+        'kode_pinjaman' => 'kode_tipe_pinjaman'];
 
     /** payroll lines that are not salary items of the employee: employer BPJS (and their offsets), BPJS of the employee, PPh, loans */
     private const OWN = ['I01', 'I56', 'I59', 'I60', 'I62', 'D01', 'D02', 'D03', 'D04', 'D05', 'D06', 'D07', 'D08'];
@@ -629,11 +631,26 @@ class LegacyFullImport
             $known = DB::connection('hris')->table('master_records')->where('collection', $k === 'kes' ? '/bpjs_kesehatan' : '/bpjs_tk')->pluck('record_key')->all();
             $fix = fn (string $c) => $k === 'kes' && ! in_array($c, $known, true) && count($known) === 1 ? $known[0] : $c;
             foreach ($mine($live($o->table("$P.trn_bpjs_$k"))->get()) as $n => $rows) {
-                $u = collect($npp[$n] ?? [])->sortBy('tanggal_awal')->last();
+                $all = collect($npp[$n] ?? [])->sortBy('tanggal_awal')->values();
                 foreach ($rows as $r) {
                     $end = $this->d($r->tanggal_akhir);
-                    $b[$list][] = ['id' => $r->id, 'nik' => $n, $code => $fix((string) ($u->kode_bpjs ?? '')), $reg => (string) ($u->kode_npp ?? ''), 'member_no' => (string) $r->nomor_member,
-                        'membership' => $end !== null && $end < substr(HrisTime::now(), 0, 10) ? 'Inactive' : 'Active', 'membership_date' => $this->d($r->tanggal_membership) ?? '', 'end_of_membership' => $end ?? ''];
+                    $start = $this->d($r->tanggal_membership) ?? '';
+                    // the old HRIS has no inactive flag: a membership that ended was in force until its end date, so it stays a membership
+                    // with that end (marking it Inactive took BPJS away from the months before the end; found 08-12-2026)
+                    $active = 'Active';
+                    // the programme of the membership changes over time (ESTATE until August, MILL from September): one row per
+                    // NPP period in the membership, each with its own dates, so a month is paid at the rates of that month (the user, 08-12-2026)
+                    $parts = $all->filter(fn ($u) => ($this->d($u->tanggal_akhir) ?? '9999-12-31') >= max($start, self::FROM) && ($end === null || ($this->d($u->tanggal_awal) ?? '') <= $end))->values();
+                    if ($parts->isEmpty()) {
+                        $parts = collect([$all->last()]);
+                    }
+                    foreach ($parts as $i => $u) {
+                        $last = $i === $parts->count() - 1;
+                        $from = $i === 0 ? $start : max($start, $this->d($u->tanggal_awal ?? null) ?? $start);
+                        $to = $last ? $end : min($end ?? '9999-12-31', $this->d($u->tanggal_akhir ?? null) ?? '9999-12-31');
+                        $b[$list][] = ['id' => $i === 0 ? $r->id : $r->id.'.'.$i, 'nik' => $n, $code => $fix((string) ($u->kode_bpjs ?? '')), $reg => (string) ($u->kode_npp ?? ''), 'member_no' => (string) $r->nomor_member,
+                            'membership' => $active, 'membership_date' => $from, 'end_of_membership' => $to ?? ''];
+                    }
                 }
             }
         }
@@ -673,7 +690,25 @@ class LegacyFullImport
             ->selectRaw("DISTINCT DATE_FORMAT(f.tanggal_periode, '%Y-%m') AS p")->orderBy('p')->pluck('p');
         foreach ($months as $p) {
             $finals = $this->old()->table("$P.trn_gaji_final")->whereNotNull('tanggal_posting')->whereRaw("DATE_FORMAT(tanggal_periode, '%Y-%m') = ?", [$p])->get();
-            $lines = $this->old()->table("$P.trn_gaji_final_detail")->whereIn('id_trn_gaji', $finals->pluck('id'))->get()->groupBy('id_trn_gaji');
+            // someone who joins after the cut-off day is paid with the next month: the old HRIS keeps that first month as its own row
+            // with only its lines but with the totals of the payment (same posting, same totals as the next month). It is not a payment
+            // of its own: its lines go to the next month and it gets no result (the user, 08-12-2026)
+            $same = fn ($a, $b) => (string) $a->tanggal_posting === (string) $b->tanggal_posting && (string) $a->total_thp === (string) $b->total_thp && (string) $a->total_income === (string) $b->total_income;
+            $month = fn (string $m) => $this->old()->table("$P.trn_gaji_final")->whereNotNull('tanggal_posting')->whereRaw("DATE_FORMAT(tanggal_periode, '%Y-%m') = ?", [$m])->get()->keyBy(fn ($r) => (string) $r->nik);
+            $next = $month(\App\Services\Hris\Payroll\Rules::month($p, 1));
+            $prev = $month(\App\Services\Hris\Payroll\Rules::month($p, -1));
+            $carried = [];
+            foreach ($finals as $f) {
+                $b = $prev[(string) $f->nik] ?? null;
+                if ($b && $same($b, $f)) {
+                    $carried[$f->id] = $b->id;
+                }
+            }
+            $finals = $finals->reject(fn ($f) => ($x = $next[(string) $f->nik] ?? null) && $same($f, $x))->values();
+            $lines = $this->old()->table("$P.trn_gaji_final_detail")->whereIn('id_trn_gaji', [...$finals->pluck('id'), ...array_values($carried)])->get()->groupBy('id_trn_gaji');
+            foreach ($carried as $id => $from) {
+                $lines[$id] = collect($lines[$id] ?? [])->concat($lines[$from] ?? []);
+            }
             $rows = [];
             $posted = '';
             foreach ($finals as $f) {
@@ -716,7 +751,7 @@ class LegacyFullImport
                 $code = (string) ($tax->kode_tipe_ptkp ?? 'TK/0');
                 $calc = ['basic' => $g('I01'), 'comp' => $comp, 'allow' => $allow, 'ded' => $ded, 'gross' => $gross, 'kesE' => $g('D06'), 'kesC' => $g('I59'), 'tkE' => $tkE, 'tkC' => $tkC,
                     'bruto' => $bruto, 'ptkp' => $code, 'cat' => $this->category($code), 'rate' => Q::zero($bruto) ? '0' : Q::text(round((float) $g('D04') / (float) $bruto * 100, 2)), 'pph' => $g('D04'),
-                    'dt' => false, 'loan' => $loan, 'thp' => $thp, 'nonTax' => '0',
+                    'dt' => false, 'loan' => $loan, 'loans' => array_filter(['D01' => $g('D01'), 'D02' => $g('D02')], fn ($v) => ! Q::zero($v)), 'thp' => $thp, 'nonTax' => '0',
                     'tk' => ['base' => $g('I01'), 'kb' => '0', 'jb' => '0', 'jkk' => $g('I56'), 'jkm' => '0', 'jhtC' => $g('I62'), 'jhtE' => $g('D03'), 'jpC' => $g('I60'), 'jpE' => $g('D08'), 'kesC' => $g('I59'), 'kesE' => $g('D06')],
                     'hist' => 'Old HRIS', 'cur' => [], 'old_thp' => Q::text((string) ($f->total_thp ?? ''))];
                 if (! Q::zero($g('I52'))) {

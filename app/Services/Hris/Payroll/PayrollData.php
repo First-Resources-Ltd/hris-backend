@@ -32,6 +32,12 @@ class PayrollData
     /** @var array<int, array<string, array>> employee id => month => posted result */
     private array $results = [];
 
+    /** @var array<string, int> the months with a posted salary run */
+    private array $postedMonths = [];
+
+    /** @var array<int, array<string, ?string>> the company of each posted salary month */
+    private array $resultCompany = [];
+
     /** @var array<int, array<string, array>> */
     private array $thr = [];
 
@@ -55,6 +61,7 @@ class PayrollData
         $this->rows = $this->results = $this->thr = $this->employees = $this->masters = $this->criteria = $this->annualRates = [];
         $this->masters();
         $db = $this->db();
+        $this->postedMonths = array_flip($db->table('payroll_runs')->where('type', 'Salary')->whereIn('status', ['Posted', 'Transferred', 'Paid'])->whereBetween('period', [$year.'-01', $year.'-12'])->distinct()->pluck('period')->all());
         foreach ($db->table('employees')->where('employee_no', 'not like', '~%')->when($ids !== null, fn ($q) => $q->whereIn('id', $ids))->orderBy('id')->get() as $e) {
             $this->employees[$e->id] = [
                 'id' => (int) $e->id, 'no' => $e->employee_no, // a posted termination not in force yet still ends the pay at the resign date (prorate), the user 05-12-2026
@@ -119,23 +126,31 @@ class PayrollData
     }
 
     /**
-     * The month a posted PCN moved the employee to another company in the year of month $p (the last one up to $p), or null.
-     * A transfer between companies is a new employer: its tax year starts in that month (as in Blue; the user, 03-12-2026).
+     * The month the employee started at the company of month $p, in the year of $p (null when it was the whole year).
+     * A move to another company in the group is a new employer: its tax year starts in that month (as in Blue; the user, 03-12-2026).
+     * The company of a month is the one of its posted salary, otherwise the one of a posted PCN (imported history has no PCN).
      */
     public function companyMonth(int $id, string $p): ?int
     {
-        $best = null;
-        foreach ($this->rows['moves'][$id] ?? [] as $m) {
-            $c = $m['changes']['company_code'] ?? null;
-            $month = substr((string) $m['from'], 0, 7);
-            if (is_array($c) && (string) ($c[0] ?? '') !== (string) ($c[1] ?? '') && substr($month, 0, 4) === substr($p, 0, 4) && $month <= $p && ($best === null || $month > $best)) {
-                $best = $month;
-            }
-        }
+        $year = substr($p, 0, 4);
+        $now = $this->companyAt($id, $p);
+        for ($k = (int) substr($p, 5, 2); $k > 1 && $this->companyAt($id, sprintf('%s-%02d', $year, $k - 1)) === $now; $k--);
 
-        return $best === null ? null : (int) substr($best, 5, 2);
+        return $k > 1 ? $k : null;
     }
 
+    /** Month $p is the last one at the company: the next month of the same year is at another company (the old one gives the final tax). */
+    public function leavesCompany(int $id, string $p): bool
+    {
+        return substr($p, 5, 2) !== '12' && $this->companyAt($id, Rules::month($p, 1)) !== $this->companyAt($id, $p);
+    }
+
+    private function companyAt(int $id, string $p): string
+    {
+        $posted = (string) ($this->resultCompany[$id][$p] ?? '');
+
+        return $posted !== '' ? $posted : (string) ($this->employee($id, $p)['company'] ?? '');
+    }
     /** The employee with the job and the basic salary at the end of the month. */
     public function employee(int $id, string $p): array
     {
@@ -310,6 +325,18 @@ class PayrollData
     }
 
     /** @return array<int, array{from:string, tenor:int, amount:BigRational}> */
+    /** the salary item of a loan type (Loan Salary Component: L06 Koperasi = D02); D01 when the master has none */
+    public function loanItem(string $type): string
+    {
+        foreach ($this->masters['/pinjaman_komponen_gaji'] ?? [] as $m) {
+            if ((string) ($m['kode_tipe_pinjaman'] ?? '') === $type && ($m['kode_komponen_gaji'] ?? '') !== '') {
+                return (string) $m['kode_komponen_gaji'];
+            }
+        }
+
+        return 'D01';
+    }
+
     public function loans(int $id): array
     {
         return $this->rows['loans'][$id] ?? [];
@@ -483,6 +510,12 @@ class PayrollData
         return $this->results[$id][$p] ?? null;
     }
 
+    /** The salary of month $p is posted (for anyone). */
+    public function monthPosted(string $p): bool
+    {
+        return isset($this->postedMonths[$p]);
+    }
+
     /** The last posted month before $p in the same year. */
     public function lastPosted(int $id, string $p): ?array
     {
@@ -617,7 +650,7 @@ class PayrollData
     private function masters(): void
     {
         $names = ['/komponen_gaji', '/bpjs_tk', '/bpjs_kesehatan', '/pph_ter', '/pph_pajak', '/ptkp', '/biaya_jabatan', '/pph_pesangon', '/pph_template', '/kriteria_gaji', '/lokasi', '/umr', '/perusahaan',
-            '/group_bisnis', '/tingkat_peringatan', '/trn_hari_libur', '/template_gaji', '/bpc_rate', '/__terminasi', '/kota', '/provinsi'];
+            '/group_bisnis', '/tingkat_peringatan', '/trn_hari_libur', '/template_gaji', '/bpc_rate', '/__terminasi', '/kota', '/provinsi', '/pinjaman_komponen_gaji'];
         $this->masters = array_fill_keys($names, []);
         // codes of old records are still needed, but their rates are not used
         $any = ['/komponen_gaji', '/lokasi', '/perusahaan', '/group_bisnis', '/tingkat_peringatan', '/pph_template', '/template_gaji', '/__terminasi', '/kota', '/provinsi', '/pph_ter', '/pph_pesangon'];
@@ -701,13 +734,13 @@ class PayrollData
                 || preg_match('/meninggal|death|deceased/i', implode(' ', [$m['nama'] ?? '', $m['alasan_terminasi_pph'] ?? '', $t->reason_code])) === 1];
         }
         $loans = $db->table('employee_loans as l')->join('transactions as t', 't.id', '=', 'l.transaction_id')->whereIn('l.employee_id', $ids)->where('t.status', 'Posted')->orderBy('l.id')
-            ->get(['l.id', 'l.employee_id', 'l.first_installment_period', 'l.tenor', 'l.installment_amount_encrypted', 'l.principal_amount_encrypted', 'l.eliminated_at']);
+            ->get(['l.id', 'l.employee_id', 'l.loan_type_code', 'l.first_installment_period', 'l.tenor', 'l.installment_amount_encrypted', 'l.principal_amount_encrypted', 'l.eliminated_at']);
         // the THR payments of the loans (THR Process Entry, Loan; the user, 06-12-2026)
         $pays = LoanSchedule::pays($loans->pluck('employee_id', 'id')->all(), $this->vault);
         foreach ($loans as $l) {
             $open = fn (string $c) => Q::n($this->vault->open(SalaryVault::purpose('employee_loans.'.$c, $l->employee_id), $l->{$c.'_encrypted'}));
             $this->rows['loans'][$l->employee_id][] = ['id' => $l->id, 'from' => $l->first_installment_period, 'tenor' => (int) $l->tenor, 'amount' => $open('installment_amount'),
-                'principal' => $open('principal_amount'), 'eliminated' => $l->eliminated_at, 'pays' => $pays[$l->id] ?? []];
+                'principal' => $open('principal_amount'), 'eliminated' => $l->eliminated_at, 'item' => $this->loanItem((string) $l->loan_type_code), 'pays' => $pays[$l->id] ?? []];
         }
     }
 
@@ -724,11 +757,12 @@ class PayrollData
     {
         $rows = $this->db()->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')->whereIn('r.employee_id', $ids)->where('r.status', '<>', 'Replaced')
             ->whereIn('p.type', ['Salary', 'THR'])->whereBetween('p.period', [$year.'-01', $year.'-12'])
-            ->where(fn ($q) => $q->where('p.type', 'THR')->orWhere('r.status', 'Posted'))->get(['r.employee_id', 'r.status', 'r.totals_encrypted', 'p.type', 'p.period', 'p.code']);
+            ->where(fn ($q) => $q->where('p.type', 'THR')->orWhere('r.status', 'Posted'))->get(['r.employee_id', 'r.status', 'r.totals_encrypted', 'p.type', 'p.period', 'p.code', 'r.company_code']);
         foreach ($rows as $r) {
             $t = json_decode($this->vault->open(SalaryVault::purpose('payroll_results.totals', $r->employee_id), $r->totals_encrypted), true, 64, JSON_THROW_ON_ERROR);
             if ($r->type === 'Salary') {
                 $this->results[$r->employee_id][$r->period] = $t;
+                $this->resultCompany[$r->employee_id][$r->period] = $r->company_code;
             } else {
                 // the taxable part counts for the tax of the month (THR Item Master PPh = No, Generate PPh = No; the user, 06-12-2026)
                 $this->thr[$r->employee_id][$r->period][] = ['amount' => Q::n($t['taxable'] ?? $t['total']), 'tax' => Q::n($t['pph']), 'posted' => $r->status === 'Posted', 'code' => (string) $r->code,
@@ -764,9 +798,24 @@ class PayrollData
         $r = $this->assignment($id, $type, Rules::last($p));
         $templates = $this->masters[$collection];
         $template = $templates[$r['code'] ?? ''] ?? array_values($templates)[0] ?? null;
-        $member = ! $r || ($r['member'] && $r['from'] <= Rules::last($p) && (! $r['to'] || $r['to'] >= Rules::first($p)));
+        // no membership row: not a member, nothing is charged (as the old HRIS; the user, 08-12-2026). A new employee always gets the rows.
+        $member = $r && $r['member'] && $r['from'] <= Rules::last($p) && (! $r['to'] || $r['to'] >= Rules::first($p));
 
         return $template === null ? null : ['template' => $template, 'member' => $member];
+    }
+
+    /** @return array<string, true> the items whose criteria say Prorate = No (also the ones paid by Salary by Schedule): paid in full in a paid month */
+    public function unprorated(string $p): array
+    {
+        $out = [];
+        foreach ($this->masters['/kriteria_gaji'] ?? [] as $code => $h) {
+            $on = ($h['start_date'] ?? '') !== '' && $h['start_date'] <= Rules::last($p) && (($h['end_date'] ?? '') === '' || $h['end_date'] >= Rules::first($p));
+            if ($on && ($h['prorate'] ?? '') === 'No') {
+                $out[(string) $code] = true;
+            }
+        }
+
+        return $out;
     }
 
     private function criteriaOf(string $p): array

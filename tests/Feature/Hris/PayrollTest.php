@@ -54,6 +54,10 @@ class PayrollTest extends HrisTestCase
             'department_code' => 'D1', 'job_title_code' => 'J1', 'job_level_code' => 'C1', 'employee_type_code' => 'PMN', 'physical_location_code' => 'KP01', 'payroll_location_code' => 'KP01',
             'join_date' => '2025-01-01', 'birth_date' => '1990-01-01', 'created_at' => HrisTime::now()]);
         $this->salary($id, $salary);
+        // a member of BPJS, as every new employee (no row: nothing is charged)
+        foreach (['BPJS_HEALTH', 'BPJS_EMPLOYMENT'] as $type) {
+            DB::connection('hris')->table('employee_assignments')->insert(['employee_id' => $id, 'type' => $type, 'is_member' => true, 'effective_from' => '2000-01-01', 'is_active' => true, 'created_at' => HrisTime::now()]);
+        }
         $sealed = app(SensitiveData::class)->seal('employee:bank_account', self::ACCOUNT.$id);
         DB::connection('hris')->table('employee_bank_accounts')->insert(['employee_id' => $id, 'bank_code' => 'BK1', 'account_holder' => 'Person', 'account_type' => 'TAB', 'effective_from' => '2025-01-01',
             'is_active' => true, 'account_encrypted' => $sealed['encrypted'], 'account_hash' => $sealed['hash'], 'account_last4' => $sealed['last4'], 'created_at' => HrisTime::now()]);
@@ -714,5 +718,94 @@ B01 = Editable", 'los' => '12=2', 'ref_date' => 'Join Date',
         $this->assertSame((string) Q::sub($f['taxDue'], $f['withheld']), (string) Q::n($t['pph']));
         $this->assertSame((string) Q::sub($t['pph'], $t['thrTer']), (string) Q::n($f['back']));
         $this->assertTrue(Q::cmp($f['taxDue'], $n['final']['taxDue']) > 0);
+    }
+    /** A move to another company in the group (also without a PCN, as in imported history): the old one gives the final tax, the new one starts again (the user, 08-12-2026). */
+    public function test_a_move_to_another_company_ends_the_tax_period_at_the_old_one(): void
+    {
+        $id = $this->employee('E1', '30000000', ['join_date' => '2026-09-01']);
+        $totals = fn (int $run) => app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first());
+        foreach (['2026-09', '2026-10'] as $p) {
+            $run = $this->generate($p)->assertOk()->json('data.id');
+            $this->assertArrayNotHasKey('final', $totals($run));
+            $this->act($run, 'post')->assertOk();
+        }
+        // from November at J26
+        DB::connection('hris')->table('employees')->where('id', $id)->update(['company_code' => 'J26']);
+        $nov = $this->generate('2026-11', ['companies' => ['J26']])->assertOk()->json('data.id');
+        $this->act($nov, 'post')->assertOk();
+        $data = app(PayrollData::class)->load([$id], '2026');
+        $this->assertSame(11, $data->companyMonth($id, '2026-12'));
+        $this->assertTrue($data->leavesCompany($id, '2026-10'));
+        $this->assertFalse($data->leavesCompany($id, '2026-09'));
+        $this->assertFalse($data->leavesCompany($id, '2026-11'));
+        // October again: the last month at O01 is final, over September and October only
+        $oct = (new \App\Services\Hris\Payroll\Engine($data))->calculate($id, '2026-10');
+        $this->assertSame('Transfer', $oct['final']['reason']);
+        $this->assertSame(2, $oct['final']['n']);
+        // December at J26: November and December only
+        $dec = $this->generate('2026-12', ['companies' => ['J26']])->assertOk()->json('data.id');
+        $f = $totals($dec)['final'];
+        $this->assertSame('December', $f['reason']);
+        $this->assertSame(2, $f['n']);
+        $this->assertSame((string) Q::add($totals($nov)['bruto'], $totals($dec)['bruto']), (string) Q::n($f['bruto']));
+    }
+    /** Joined before the cut-off day but entered after that month was posted: the days are paid the next month (as the old HRIS; the user, 08-12-2026). */
+    public function test_a_hire_entered_after_the_join_month_was_posted_gets_those_days_next_month(): void
+    {
+        $this->employee('E1', '10000000');
+        $oct = $this->generate('2026-10')->assertOk()->json('data.id');
+        $this->act($oct, 'post')->assertOk();
+        $late = $this->employee('E2', '3100000', ['join_date' => '2026-10-05']);
+        $on = $this->employee('E3', '3100000', ['join_date' => '2026-11-05']);
+        $nov = $this->generate('2026-11')->assertOk()->json('data.id');
+        $basic = fn (int $id) => (string) Q::n(app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $nov)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first())['basic']);
+        // 27 of 31 days of October and the whole of November
+        $this->assertSame('5800000', $basic($late));
+        // joined in November itself: only November
+        $this->assertSame((string) Q::round(Q::mul(3100000, Q::div(26, 30))), $basic($on));
+    }
+    /** Not registered in BPJS (no membership row, as imported from the old HRIS): nothing is charged (the user, 08-12-2026). */
+    public function test_an_employee_without_a_bpjs_membership_pays_no_bpjs(): void
+    {
+        $a = $this->employee('E1');
+        $b = $this->employee('E2');
+        DB::connection('hris')->table('employee_assignments')->where('employee_id', $b)->whereIn('type', ['BPJS_HEALTH', 'BPJS_EMPLOYMENT'])->delete();
+        $run = $this->generate()->assertOk()->json('data.id');
+        $t = fn (int $id) => app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first());
+        $this->assertTrue(Q::pos($t($a)['kesE']) && Q::pos($t($a)['tkE']));
+        foreach (['kesE', 'kesC', 'tkE', 'tkC'] as $k) {
+            $this->assertTrue(Q::zero($t($b)[$k]), $k);
+        }
+    }
+    /** Salary by Schedule is paid as scheduled, and criteria with Prorate = No in full: neither is prorated in a leaving month (as the old HRIS; the user, 08-12-2026). */
+    public function test_a_schedule_and_an_unprorated_criteria_item_are_not_prorated(): void
+    {
+        $this->master('/komponen_gaji', 'I17', ['metode' => 'Items by Schedule', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
+        $this->master('/komponen_gaji', 'I10', ['metode' => 'Items by Schedule', 'iod' => 'Income', 'pph21' => 'Taxable', 'bpjs_base' => 'No']);
+        $this->master('/kriteria_gaji', 'I10', ['kode' => 'I10', 'kriteria' => 'Job Level', 'start_date' => '2026-01-01', 'end_date' => '2999-12-31', 'prorate' => 'No', 'dari_sk' => 'Yes', 'jadwal' => 'Yes']);
+        // leaves on 15 November: half of November
+        $id = $this->employee('E1', '3000000', ['resign_date' => '2026-11-15']);
+        foreach (['I17' => '3225806', 'I10' => '500000'] as $code => $amount) {
+            $this->posted('/salary_by_schedule', ['kode_komponen_gaji' => $code, 'tanggal_awal' => '2026-11-01', 'tanggal_akhir' => '2026-11-30', 'interval_per_periode' => '1', 'upah_per_periode' => $amount], 'E1');
+        }
+        $run = $this->generate()->assertOk()->json('data.id');
+        $t = app(PayrollService::class)->totals(DB::connection('hris')->table('payroll_results')->where('run_id', $run)->where('employee_id', $id)->where('status', '<>', 'Replaced')->first());
+        $comp = [];
+        foreach ($t['comp'] as $c) {
+            $comp[$c[2] ?? $c[0]] = (string) Q::n($c[1]);
+        }
+        $this->assertSame('1500000', (string) Q::n($t['basic']));
+        $this->assertSame('3225806', $comp['I17'] ?? null);
+        $this->assertSame('500000', $comp['I10'] ?? null);
+    }
+
+    /** @return int the id of a posted transaction */
+    private function posted(string $type, array $data, string $no): int
+    {
+        $id = $this->api('POST', 'transactions', ['type' => $type, 'employee_no' => $no, 'request_id' => (string) \Illuminate\Support\Str::uuid(), 'data' => $data])->assertStatus(201)->json('data.id');
+        $this->api('POST', "transactions/$id/approve", ['version' => 1])->assertOk();
+        $this->api('POST', "transactions/$id/post", ['version' => 2])->assertOk();
+
+        return $id;
     }
 }

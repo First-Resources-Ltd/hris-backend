@@ -380,6 +380,24 @@ class PayrollService
      *
      * @return array<int, array{0:string, 1:string, 2:string}>
      */
+    /** the loan lines of a salary slip: per salary item when the result has them, else one D01 line (with the loan paid by a THR of the month) */
+    private static function loanLines(array $c): array
+    {
+        $parts = $c['loans'] ?? [];
+        if ($parts === [] || ! Q::zero(Q::sub(array_reduce($parts, fn ($s, $v) => Q::add($s, $v), 0), $c['loan'] ?? 0))) {
+            return [['D01', 'Deduction', Q::add($c['loan'] ?? 0, $c['thrLoan'] ?? 0)]];
+        }
+        $out = [];
+        foreach ($parts as $code => $v) {
+            $out[] = [(string) $code, 'Deduction', $v];
+        }
+        if (! Q::zero($c['thrLoan'] ?? 0)) {
+            $out[] = ['D01', 'Deduction', $c['thrLoan']];
+        }
+
+        return $out;
+    }
+
     public static function slip(string $type, array $c): array
     {
         if ($type === 'THR') {
@@ -402,7 +420,7 @@ class PayrollService
             $rows[] = [(string) $x[0], 'Income', Q::n($x[1])];
         }
         $rows = [...$rows, ['I56', 'Income', $risk], ['I59', 'Income', $c['kesC'] ?? 0], ['D03', 'Deduction', $t['jhtE'] ?? 0], ['D04', 'Tax', ($c['dt'] ?? false) ? 0 : ($c['pph'] ?? 0)],
-            ['D05', 'Deduction', $risk], ['D06', 'Deduction', $c['kesE'] ?? 0], ['D07', 'Deduction', $c['kesC'] ?? 0], ['D08', 'Deduction', $t['jpE'] ?? 0], ['D01', 'Deduction', Q::add($c['loan'] ?? 0, $c['thrLoan'] ?? 0)],
+            ['D05', 'Deduction', $risk], ['D06', 'Deduction', $c['kesE'] ?? 0], ['D07', 'Deduction', $c['kesC'] ?? 0], ['D08', 'Deduction', $t['jpE'] ?? 0], ...self::loanLines($c),
             ['I60', 'Employer', $t['jpC'] ?? 0], ['I62', 'Employer', $t['jhtC'] ?? 0]];
 
         return array_values(array_map(fn ($r) => [$r[0], $r[1], Q::text($r[2])], array_filter($rows, fn ($r) => ! Q::zero($r[2]))));
