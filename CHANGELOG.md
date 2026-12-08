@@ -12,6 +12,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 ### Fixed
 
 - **hris:** show approver and poster names, preview next numbers from the server
+- **hris:** keep every personal data center list on the server, fix rehire and labor cost
 
 <!-- unreleased:end -->
 

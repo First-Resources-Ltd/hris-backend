@@ -249,6 +249,34 @@ class EmployeeTest extends HrisTestCase
         $this->assertSame(1, $this->audit('Delete', 'Success'));
     }
 
+    public function test_every_list_of_the_personal_data_center_is_kept_on_the_server(): void
+    {
+        $this->masters();
+        $id = $this->employee('E1');
+        $this->admin();
+        $add = fn (string $s, array $d) => $this->api('POST', "employees/$id/details", ['section' => $s, 'data' => $d]);
+        $add('training', ['nama' => 'K3 Dasar', 'tgl' => '2026-03-01', 'nilai' => '85', 'ket' => str_repeat('x', 300)])->assertStatus(201);
+        $add('training', ['nama' => 'X', 'tgl' => '2026-03-01', 'mulai' => '2026-03-02', 'selesai' => '2026-03-01'])->assertStatus(422);
+        $add('language', ['bahasa' => 'English', 'baca' => 'Good'])->assertStatus(201);
+        $add('skill', ['skill' => 'Welding', 'grup' => 'Technical', 'grade' => 'B'])->assertStatus(201);
+        $add('ex_organization', ['org' => 'Karang Taruna', 'mulai' => '2015-01-01', 'akhir' => '2017-12-31'])->assertStatus(201);
+        $add('other_attribute', ['kat' => 'Shoe Size', 'attr' => '42', 'qty' => '1'])->assertStatus(201);
+        $add('other_status', ['st' => 'Point of Hire', 'nilai' => 'Bali', 'mulai' => '2026-01-01'])->assertStatus(201);
+        $add('other_status', ['st' => 'Point of Hire'])->assertStatus(422);
+        $add('document', ['nama' => 'Contract', 'file' => 'contract.pdf · 12 KB · #7'])->assertStatus(201);
+        $add('physical', ['tinggi' => '170', 'berat' => '65'])->assertStatus(201);
+        $add('physical', ['tinggi' => 'tall'])->assertStatus(422);
+        // the fields of the screens that were refused before (QA, 08-12-2026)
+        $add('education', ['tipe' => 'Formal', 'jenjang' => 'BACHELOR', 'inst' => 'School', 'file' => 'ijazah.pdf · 1 KB · #8'])->assertStatus(201);
+        $add('job_experience', ['pers' => 'PT Lama', 'gaji_awal' => '3000000', 'gaji_akhir' => '4000000', 'kota' => 'Medan', 'telp' => '0612345'])->assertStatus(201);
+        $add('emergency', ['nama' => 'Budi', 'rel' => 'Parent'])->assertStatus(201);
+        $d = $this->api('GET', "employees/$id")->assertOk()->json('data.details');
+        foreach (['training', 'language', 'skill', 'ex_organization', 'other_attribute', 'other_status', 'document', 'physical', 'education', 'job_experience', 'emergency'] as $s) {
+            $this->assertCount(1, $d[$s] ?? [], $s);
+        }
+        $this->assertSame('K3 Dasar', $d['training'][0]['data']['nama']);
+    }
+
     public function test_a_card_number_belongs_to_one_employee_and_a_family_card_is_shared(): void
     {
         $this->masters();
