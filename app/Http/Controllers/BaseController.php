@@ -6,8 +6,10 @@ namespace App\Http\Controllers;
 use App\Exceptions\PenomoranException;
 use App\Http\Controllers\Controller as Controller;
 // use Illuminate\Support\Facades\Auth;
+use App\Models\BiodataModel;
 use App\Models\PenomoranModel;
 use App\Models\PersonalAccessTokenModel;
+use App\Models\Roles00EmployeeModel;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -1015,4 +1017,118 @@ class BaseController extends Controller
 
         return null;
     }
+
+    // copied from api-employee-self-service
+        /**
+         * One review of an IDP or talent development entry (needs created_nik). review is one of the quality
+         * texts, or null / "Empty" for a comment only.
+         */
+        protected function actual_review_row($review): array
+        {
+            return [
+                "id" => (string)$review->id,
+                "creator_nik" => (string)$review->created_by,
+                "creator_name" => (string)($review->created_nik->nama ?? ""),
+                "review" => $this->null_if_empty($review->review),
+                "people_comment" => $this->null_if_empty($review->people_comment),
+                "created_at" => (string)$review->created_at,
+            ];
+        }
+
+        /** "<kolom>_name" untuk tiap kolom [fields] milik [item], dari hasil names_by(). */
+        public function by_names($item, array $fields, array $names): array
+        {
+            return collect($fields)->mapWithKeys(fn($field) => [$field . '_name' => $names[(string) ($item->{$field} ?? '')] ?? null])->all();
+        }
+
+        /** The user may open [nik]'s data: themselves, a subordinate in their branch, or anyone for super admin (roles_00_employee). */
+        protected function can_see_employee(string $user_nik, string $nik): bool
+        {
+            if ($user_nik === '' || $nik === '') return false;
+            if ($nik === $user_nik) return true;
+            if (\App\Models\Roles00EmployeeModel::where('nik', $user_nik)->exists()) return true;
+            return in_array($nik, $this->subordinate_niks($user_nik), true);
+        }
+
+        /**
+         * Pesan bentrok tanggal yang menyebut apa yang sudah diajukan di tanggal itu, contoh:
+         * "You already have Cuti Menikah (Pending) on Mon 5 Oct 2026 and Sakit (Approved) on Tue 6 Oct 2026. Cancel the
+         * pending request or choose other dates."
+         * [items]: list ["name" => nama activity / dinas, "dates" => ["Y-m-d", ...], "status" => "Pending" / null], boleh dari
+         * beberapa sumber sekaligus (trn_activity, cuti, izin, dinas): nama + status yang sama digabung, tanggal ganda dibuang.
+         * Lebih dari 2 tanggal ditulis sebagai rentang "Mon 5 Oct 2026 – Fri 9 Oct 2026 (5 days)".
+         * Kosong = null (tidak bentrok).
+         */
+        public function conflict_message($items): ?string
+        {
+            $items = collect($items);
+            if ($items->isEmpty()) {
+                return null;
+            }
+
+            $fmt = fn($d) => Carbon::parse($d)->format('D j M Y');
+
+            $parts = $items->groupBy(fn($i) => trim((string) $i["name"]) . "|" . ($i["status"] ?? ""))->map(function ($group) use ($fmt) {
+                $first = $group->first();
+                $dates = $group->flatMap(fn($i) => $i["dates"])->map(fn($d) => Carbon::parse($d)->format('Y-m-d'))->unique()->sort()->values();
+                $when = $dates->count() > 2
+                    ? __('messages.shared.conflict.date_range', ['start' => $fmt($dates->first()), 'end' => $fmt($dates->last()), 'count' => $dates->count()])
+                    : $dates->map($fmt)->implode(__('messages.shared.conflict.and'));
+
+                return [$dates->first(), __('messages.shared.conflict.item', ['name' => trim((string) $first["name"]), 'status' => isset($first["status"]) ? " (" . $first["status"] . ")" : "", 'dates' => $when])];
+            })->sortBy(fn($part) => $part[0])->map(fn($part) => $part[1])->values();
+
+            $list = $parts->count() > 1 ? $parts->slice(0, -1)->implode(', ') . __('messages.shared.conflict.and') . $parts->last() : $parts->first();
+
+            // Pending masih bisa dibatalkan sendiri; yang sudah approved hanya lewat HRIS
+            $hint = $items->contains(fn($i) => ($i["status"] ?? null) == "Pending")
+                ? __('messages.shared.conflict.pending_hint')
+                : __('messages.shared.conflict.final_hint');
+
+            return __('messages.shared.conflict.message', ['items' => $list, 'hint' => $hint]);
+        }
+
+        /**
+         * Nama karyawan untuk nik di kolom [fields] (approved_by, rejected_by, ...) dari semua [items], satu query: [nik => nama].
+         * Dipakai endpoint riwayat lewat by_names() supaya mobile bisa menampilkan siapa yang approve / reject.
+         */
+        public function names_by($items, array $fields): array
+        {
+            $niks = collect($items)->flatMap(fn($item) => collect($fields)->map(fn($field) => $item->{$field} ?? null))
+                ->filter()->map(fn($nik) => (string) $nik)->unique()->values()->all();
+
+            if (empty($niks)) {
+                return [];
+            }
+
+            return \App\Models\BiodataModel::whereIn('nik', $niks)->get(['nik', 'nama'])
+                ->mapWithKeys(fn($biodata) => [(string) $biodata->nik => trim((string) $biodata->nama)])->all();
+        }
+
+        /** Optional fields go out as null instead of "" (and not as "0000-00-00"). */
+        protected function null_if_empty($value): ?string
+        {
+            $value = (string)$value;
+            return $value === '' || str_starts_with($value, '0000-00-00') ? null : $value;
+        }
+
+        /**
+         * Every NIK below [nik] in the superior chain (mst_biodata.nik_superior_01 / nik_superior_02, any depth):
+         * the user's subordinates "in their branch". Remembered for the rest of the request.
+         */
+        public function subordinate_niks(string $nik): array
+        {
+            static $cache = [];
+            if (!isset($cache[$nik])) {
+                $hr_mst = resolve('db_prefix') . resolve('db_hr_master');
+                // UNION (not UNION ALL) drops repeated rows, so a loop in the superior data cannot recurse forever
+                $rows = DB::select("WITH RECURSIVE team AS (
+                        SELECT nik FROM {$hr_mst}mst_biodata WHERE nik_superior_01 = ? OR nik_superior_02 = ?
+                        UNION
+                        SELECT b.nik FROM {$hr_mst}mst_biodata b INNER JOIN team t ON b.nik_superior_01 = t.nik OR b.nik_superior_02 = t.nik
+                    ) SELECT nik FROM team WHERE nik <> ?", [$nik, $nik, $nik]);
+                $cache[$nik] = array_map(fn($row) => (string)$row->nik, $rows);
+            }
+            return $cache[$nik];
+        }
 }
