@@ -5,6 +5,9 @@ namespace App\Providers;
 use App\Http\Middleware\Hris\HrisAccess;
 use App\Http\Middleware\Hris\HrisRequest;
 use App\Http\Middleware\Hris\HrisSession;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use RuntimeException;
@@ -29,6 +32,10 @@ class HrisServiceProvider extends ServiceProvider
         // the apps of the other team (recruitment portal, ESS), off unless HRIS_BRIDGE=on (the user, 04-12-2026)
         Route::prefix('hris-bridge')->middleware(\App\Http\Middleware\Hris\BridgeToken::class)->group(base_path('routes/bridge.php'));
         Route::prefix('hris-ess')->middleware(\App\Http\Middleware\Hris\BridgeToken::class.':ess')->group(base_path('routes/ess.php'));
+        // POST /notification/send: per access token (its id is the part before "|"), so one user cannot flood others' phones
+        RateLimiter::for('push_notification', function (Request $request) {
+            return Limit::perMinute(10)->by(explode('|', (string)$request->bearerToken())[0] ?: $request->ip());
+        });
         // the leave approved in ESS, every 5 minutes (needs the scheduler cron line of the server)
         $this->callAfterResolving(\Illuminate\Console\Scheduling\Schedule::class, function ($schedule) {
             // the reminders that came due go to their reviewers by email (Reminder Setup › Reviewed by, the user, 05-12-2026)

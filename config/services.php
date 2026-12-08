@@ -41,4 +41,10 @@ return [
         'url' => rtrim((string) env('USERS_API_URL'), '/'),
     ],
 
+    // copied from api-employee-self-service (config/services.php)
+    'portal_recruitment' => [
+        'url' => rtrim((string) env('PORTAL_RECRUITMENT_URL'), '/'),
+        'internal_key' => (string) env('INTERNAL_API_KEY', ''),
+    ],
+
 ];
