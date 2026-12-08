@@ -66,6 +66,7 @@ Route::middleware('hris.session')->group(function () {
     Route::middleware('hris.uat:never')->group(function () {
         // the menu and button depend on the list, so MasterController checks them
         Route::get('policies', [PolicyController::class, 'index']);
+        Route::get('policies/numbers', [PolicyController::class, 'numbers']);
         Route::get('dashboard', DashboardController::class);
         Route::get('settings/values', [SettingValueController::class, 'index']);
         Route::get('medical/balances', [MedicalController::class, 'balances']);

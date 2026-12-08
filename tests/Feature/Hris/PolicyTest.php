@@ -43,4 +43,21 @@ class PolicyTest extends HrisTestCase
         $put('loan', 0, ['multi' => 'No'])->assertStatus(403);
         $this->assertNull(app(AuditService::class)->verify()['problem']);
     }
+
+    public function test_the_next_number_preview_reads_the_counters_without_taking_a_number(): void
+    {
+        $this->account('view2', $this->group('VW2', 'Ordinary', ['/policy_personnel' => []]));
+        $this->signIn('view2')->assertOk();
+        $this->assertSame([], $this->api('GET', 'policies/numbers')->assertOk()->json('data'));
+        $policy = app(PolicyService::class);
+        $db = DB::connection('hris');
+        $take = fn (string $setting, string $type) => $db->transaction(fn () => $policy->nextNumber('emp', $setting, $type, '2026-12-08'));
+        $this->assertSame('PCN/2026/0001', $take('pcn', '/employee_movement'));
+        $this->assertSame('PCN/2026/0002', $take('pcn', '/employee_movement'));
+        $db->transaction(fn () => $policy->next('emp', 'empid', '2026-12-08', fn () => false));
+        $read = fn () => $this->api('GET', 'policies/numbers')->assertOk()->json('data');
+        $this->assertSame(['emp' => ['empid' => ['all' => 1], 'pcn' => ['2026' => 2]]], $read());
+        // reading is not taking: the counters stay
+        $this->assertSame(['emp' => ['empid' => ['all' => 1], 'pcn' => ['2026' => 2]]], $read());
+    }
 }
