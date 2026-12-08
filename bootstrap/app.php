@@ -59,6 +59,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'authFile' => AuthFile::class,
             'captureUA' => CaptureUserAgent::class,
+            // the recruitment HR routes: a recruiter may act only on the PTKs they are on (copied from api-portal-recruitment)
+            'recruiter.owns' => \App\Recruitment\Http\Middleware\EnsureRecruiterOwns::class,
             // 'permissionsCare' => CheckPermissionCare::class,
             'corsAuth' => CorsAuth::class,
             'decrypt' => Decrypt::class,

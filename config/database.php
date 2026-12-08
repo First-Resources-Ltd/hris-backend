@@ -48,6 +48,22 @@ return [
             'engine' => 'InnoDB',
         ],
 
+        // the recruitment database (talent_recruitment, copied from api-portal-recruitment): the models of app/Recruitment use it
+        'talent_recruitment' => [
+            'driver' => 'mysql',
+            'host' => env('DB_HOST', '127.0.0.1'),
+            'port' => env('DB_PORT', '3306'),
+            'database' => env('DB_PREFIX', '') . env('DB_TALENT_RECRUITMENT_DATABASE', 'talent_recruitment'),
+            'username' => env('DB_USERNAME', 'root'),
+            'password' => env('DB_PASSWORD', ''),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_general_ci',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'strict' => false,
+            'engine' => 'InnoDB',
+        ],
+
         'hris_owner' => [
             'driver' => 'mariadb',
             'host' => env('HRIS_DB_HOST', '127.0.0.1'),

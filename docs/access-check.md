@@ -142,5 +142,6 @@ Paste only the last line (`N passed, M failed`) and any `FAIL` lines.
   `PerusahaanModel`. On the dummy DB no grup bisnis kode is a company kode, and all 12 existing rows point at
   `mst_grup_bisnis`, so those two routes refuse every real grup bisnis. The new `tingkat_pelanggaran` routes check
   `GrupBisnisModel`.
-- Recruitment keys are checked by api-portal-recruitment, not here. The only recruitment keys in this map are on
-  the New Employee endpoints that Recruitment Process reuses.
+- The HR endpoints of Recruitment Process (routes/web-hris/recruitment.php) are checked here too: their keys are in
+  config/access_routes/recruitment.php, copied from api-portal-recruitment. The New Employee endpoints that
+  Recruitment Process reuses have their keys in this map as well.

@@ -44,9 +44,8 @@ Route::get('brand', [SettingValueController::class, 'brand']);
 
 Route::middleware('hris.session')->group(function () {
     Route::get('auth/me', [AuthController::class, 'me']);
-    // the HR endpoints of the candidate portal, for the signed-in user (config/hris_portal.php)
+    // the recruiters a PTK may get (the recruitment process itself is in routes/web-hris/recruitment.php)
     Route::get('recruitment-recruiters', [RecruitmentPortalController::class, 'recruiters']);
-    Route::match(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'recruitment-portal/{path}', [RecruitmentPortalController::class, 'forward'])->where('path', '[A-Za-z0-9/_.@+-]+');
     Route::post('auth/password', [AuthController::class, 'changePassword']);
     Route::post('auth/confirm', [AuthController::class, 'confirmPassword']);
     // two-step sign-in (2FA) of the user who is signed in
