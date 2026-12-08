@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Hris;
 
 use App\Services\Hris\HrisTime;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -23,6 +24,30 @@ class PolicyController extends HrisController
 
         return $this->ok($this->db()->table('master_records')->where('collection', self::COLLECTION)->whereIn('record_key', array_keys($this->policies()))
             ->orderBy('record_key')->get(['record_key', 'version', 'data', 'updated_at'])->map(fn ($r) => $this->view($r))->all());
+    }
+
+    /**
+     * The last number issued by each automatic numbering, per reset period ("all" or the year), for the preview of
+     * the next number in Setup › Policy. Reading it changes nothing: the number is only taken when a record is saved.
+     *
+     * @return JsonResponse {"emp": {"pcn": {"2026": 1}, "empid": {"all": 1}}, ...}
+     */
+    public function numbers(Request $request): JsonResponse
+    {
+        $this->user($request);
+        $keys = [];
+        foreach ($this->policies() as $key => $policy) {
+            foreach ($policy['numbering'] ?? [] as $setting) {
+                $keys[] = "$key.$setting";
+            }
+        }
+        $out = [];
+        foreach ($this->db()->table('number_sequences')->whereIn('sequence_key', $keys)->get(['sequence_key', 'reset_key', 'last_number']) as $row) {
+            [$key, $setting] = explode('.', $row->sequence_key, 2);
+            $out[$key][$setting][$row->reset_key] = (int) $row->last_number;
+        }
+
+        return $this->ok((object) $out);
     }
 
     /** Only the fields that are sent are changed. The version is 0 for a policy that still has the default settings. */

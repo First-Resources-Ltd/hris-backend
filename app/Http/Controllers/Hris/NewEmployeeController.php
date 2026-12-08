@@ -266,6 +266,9 @@ class NewEmployeeController extends HrisController
         $out['is_historical'] = (bool) $row->is_historical;
         // who made it, for the list (the user, 03-12-2026)
         $out['created_by_name'] = isset($row->created_by) && $row->created_by ? $this->db()->table('users')->where('id', $row->created_by)->value('name') : null;
+        // and who approved and posted it, for the approval steps
+        $out['approved_by_name'] = isset($row->approved_by) && $row->approved_by ? $this->db()->table('users')->where('id', $row->approved_by)->value('name') : null;
+        $out['posted_by_name'] = isset($row->posted_by) && $row->posted_by ? $this->db()->table('users')->where('id', $row->posted_by)->value('name') : null;
         $out['data'] = $row->is_historical ? null : $this->service->view($this->opened($row));
         // the items by criteria the payroll will pay, to see the whole salary before Post (the user, 03-12-2026)
         $out['criteria_items'] = $out['data'] ? $this->criteriaItems($out['data']) : null;

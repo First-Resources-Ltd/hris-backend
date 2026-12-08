@@ -6,10 +6,22 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 
 ## Unreleased
 
-<!-- changelog-base: 9eca5a9fb3456bd2b406e88c6088b24bfe95fec1 -->
+<!-- changelog-base: 7c1606d -->
 <!-- unreleased:start -->
 
-### Added
+### Fixed
+
+- **hris:** show approver and poster names, preview next numbers from the server
+
+<!-- unreleased:end -->
+
+## History
+
+### 2026-12-08 · snapshot 7c1606d
+
+The Unreleased changes up to the clean snapshot (code only, no data); their commits are not in this repository.
+
+#### Added
 
 - **dinas:** add employee requests and golden-ticket approval
 - **dinas:** add candidate family history and remove booking deadline
@@ -127,7 +139,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **new-employee:** create leave plafon, medical carry-over and login account on approve
 - **new-employee:** edit and batch delete new employee drafts
 
-### Changed
+#### Changed
 
 - **dinas:** send Dinas notification emails through HRISEmailService
 - **dinas:** rename golden ticket to a shared table with per-type flags
@@ -140,7 +152,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **dinas:** drop old om_dinas_reservation keys from access routes
 - **dinas:** drop the claimed-by-other check and open the O.M lookups
 
-### Fixed
+#### Fixed
 
 - **report:** correct monthly tax report payload
 - **dinas:** copy the reschedule fee to every passenger at issue
@@ -209,7 +221,7 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - **personal-salary:** send null prorate for components without a salary row
 - **access:** accept the Medical Request edit key on revise_medical
 
-### Other
+#### Other
 
 - merge from test-dd
 - update
@@ -272,9 +284,5 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 - update
 - changelog
 - update
-
-<!-- unreleased:end -->
-
-## History
 
 Changes before 2026-11-04 are in `git log`.

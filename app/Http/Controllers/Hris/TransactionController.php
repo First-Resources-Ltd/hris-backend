@@ -29,6 +29,9 @@ class TransactionController extends HrisController
         'transactions.description', 'transactions.status', 'transactions.is_historical', 'transactions.version', 'transactions.created_at', 'transactions.approved_at', 'transactions.posted_at',
         'transactions.canceled_at', 'employees.employee_no', 'employees.full_name'];
 
+    /** the names of the users who made, approved and posted a record (joined as creator, approver and poster) */
+    private const NAMES = ['creator.name as created_by_name', 'approver.name as approved_by_name', 'poster.name as posted_by_name'];
+
     /** action => [button, status before, status after, reason needed] */
     private const PCN = '/employee_movement';
 
@@ -103,11 +106,13 @@ class TransactionController extends HrisController
         $total = $counts !== null ? (int) (isset($v['status']) ? collect(explode(',', $v['status']))->sum(fn ($x) => (int) ($counts[$x] ?? 0)) : $counts->sum()) : (clone $q)->count('transactions.id');
         // who made each record, for the lists (the user, 03-12-2026)
         $q->leftJoin('users as creator', 'creator.id', '=', 'transactions.created_by');
+        // and who approved and posted it, for the approval steps of the screens
+        $q->leftJoin('users as approver', 'approver.id', '=', 'transactions.approved_by')->leftJoin('users as poster', 'poster.id', '=', 'transactions.posted_by');
         self::sorted($q, $v['sort'] ?? null, ['number' => 'transactions.number', 'employee_no' => 'employees.employee_no', 'full_name' => 'employees.full_name',
             'transaction_date' => 'transactions.transaction_date', 'status' => 'transactions.status', 'created_at' => 'transactions.created_at']);
         $rows = $q->orderByDesc('transactions.transaction_date')->orderByDesc('transactions.id')
             ->offset(((int) ($v['page'] ?? 1) - 1) * $limit)->limit($limit)
-            ->get(isset($v['with_data']) ? [...self::LIST, 'transactions.employee_id', 'transactions.data', 'transactions.cancel_reason', 'creator.name as created_by_name'] : [...self::LIST, 'creator.name as created_by_name']);
+            ->get(isset($v['with_data']) ? [...self::LIST, 'transactions.employee_id', 'transactions.data', 'transactions.cancel_reason', ...self::NAMES] : [...self::LIST, ...self::NAMES]);
         if (isset($v['with_data'])) {
             $rows->each(function ($r) use ($s) {
                 $r->data = (object) array_intersect_key($this->opened($r, 'data'), $s['fields']);
@@ -400,7 +405,12 @@ class TransactionController extends HrisController
         }
         $q = $this->scope->transactions($this->user($request))->where('transactions.id', $id);
 
-        return ($lock ? $q->lockForUpdate() : $q)->first(['transactions.*', 'employees.employee_no', 'employees.full_name'])
+        if (! $lock) {
+            $q->leftJoin('users as creator', 'creator.id', '=', 'transactions.created_by')->leftJoin('users as approver', 'approver.id', '=', 'transactions.approved_by')
+                ->leftJoin('users as poster', 'poster.id', '=', 'transactions.posted_by');
+        }
+
+        return ($lock ? $q->lockForUpdate() : $q)->first(['transactions.*', 'employees.employee_no', 'employees.full_name', ...($lock ? [] : self::NAMES)])
             ?? throw new HrisStop(404, 'NOT_FOUND', 'This transaction is not found.');
     }
 
@@ -633,6 +643,11 @@ class TransactionController extends HrisController
         }
         $out['is_historical'] = (bool) $row->is_historical;
         $out['created_by_name'] = $row->created_by_name ?? null;
+        // a row read with a lock (after Approve or Post) has no joined names: read them here
+        $name = fn (?int $user): ?string => $user ? $this->db()->table('users')->where('id', $user)->value('name') : null;
+        $out['created_by_name'] ??= $name($row->created_by ?? null);
+        $out['approved_by_name'] = $row->approved_by_name ?? $name($row->approved_by ?? null);
+        $out['posted_by_name'] = $row->posted_by_name ?? $name($row->posted_by ?? null);
         $out['cancel_reason'] = $row->cancel_reason;
         $out['data'] = array_intersect_key($this->opened($row, 'data'), $fields);
         $out['lines'] = $this->db()->table('transaction_lines')->where('transaction_id', $row->id)->orderBy('line_no')
