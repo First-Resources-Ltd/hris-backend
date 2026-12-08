@@ -70,6 +70,8 @@ return [
             'gelar_depan' => ['type' => 'text', 'max' => 50],
             'gelar_belakang' => ['type' => 'text', 'max' => 50],
             'terakhir' => $yesNo,
+            // the certificate scan, like the identity card (QA, 08-12-2026: every new education was refused)
+            'file' => ['type' => 'text', 'max' => 255],
         ]],
         'id_card' => ['type' => 'tipe', 'from' => 'terbit', 'to' => 'exp', 'number' => 'no', 'fields' => [
             'tipe' => ['type' => 'sel', 'options_from' => '/id_card_type', 'required' => true],
@@ -78,11 +80,15 @@ return [
             'terbit' => ['type' => 'date', 'past' => true],
             'seumur' => $yesNo,
             'exp' => ['type' => 'date'],
+            // the scan: "name · size · #attachment id", stored first by POST attachments (QA, 08-12-2026: it was refused)
+            'file' => ['type' => 'text', 'max' => 255],
         ]],
         'emergency' => ['name' => 'nama', 'type' => 'rel', 'fields' => [
             'nama' => ['type' => 'text', 'required' => true],
-            'rel' => $relation + ['required' => true],
-            'telp' => $phone + ['required' => true],
+            // the form of Contact & Address offers Parent, Relative, Other …: a family relation becomes its name, other words are kept (QA, 08-12-2026)
+            // relation and phone are optional there, like on the form
+            'rel' => $relation + ['free' => true, 'max' => 50],
+            'telp' => $phone,
         ]],
         'job_experience' => ['name' => 'pers', 'from' => 'mulai', 'to' => 'akhir', 'fields' => [
             'pers' => ['type' => 'text', 'required' => true],
@@ -90,6 +96,71 @@ return [
             'mulai' => ['type' => 'date'],
             'akhir' => ['type' => 'date'],
             'alasan' => ['type' => 'text'],
+            // the rest of the form (QA, 08-12-2026: every new work experience was refused for these fields)
+            'gaji_awal' => ['type' => 'money'],
+            'gaji_akhir' => ['type' => 'money'],
+            'kota' => ['type' => 'text'],
+            'alamat' => ['type' => 'area', 'max' => 2000],
+            'telp' => $phone,
+        ]],
+        // the other lists of Personal Data Center; before (QA, 08-12-2026) they said "saved" but stayed in the browser only
+        'training' => ['name' => 'nama', 'from' => 'mulai', 'to' => 'selesai', 'fields' => [
+            'nama' => ['type' => 'text', 'required' => true],
+            'tgl' => ['type' => 'date', 'required' => true],
+            'hasil' => ['type' => 'text', 'max' => 50],
+            'nilai' => ['type' => 'num'],
+            'grade' => ['type' => 'text', 'max' => 20],
+            'sumber' => ['type' => 'text', 'max' => 50],
+            'kebutuhan' => ['type' => 'text', 'max' => 50],
+            'mulai' => ['type' => 'date'],
+            'selesai' => ['type' => 'date'],
+            'ikatan' => ['type' => 'text'],
+            'ikatan_akhir' => ['type' => 'date'],
+            'ket' => ['type' => 'area', 'max' => 2000],
+        ]],
+        'language' => ['name' => 'bahasa', 'fields' => [
+            'bahasa' => ['type' => 'text', 'max' => 50, 'required' => true],
+            'baca' => ['type' => 'text', 'max' => 20],
+            'tulis' => ['type' => 'text', 'max' => 20],
+            'bicara' => ['type' => 'text', 'max' => 20],
+        ]],
+        'skill' => ['name' => 'skill', 'type' => 'grup', 'fields' => [
+            'skill' => ['type' => 'text', 'required' => true],
+            'grup' => ['type' => 'text', 'max' => 50],
+            'grade' => ['type' => 'text', 'max' => 20],
+        ]],
+        'ex_organization' => ['name' => 'org', 'from' => 'mulai', 'to' => 'akhir', 'fields' => [
+            'org' => ['type' => 'text', 'required' => true],
+            'jab' => ['type' => 'text'],
+            'mulai' => ['type' => 'date'],
+            'akhir' => ['type' => 'date'],
+        ]],
+        'other_attribute' => ['name' => 'attr', 'type' => 'kat', 'fields' => [
+            'kat' => ['type' => 'text', 'max' => 50, 'required' => true],
+            'attr' => ['type' => 'text', 'required' => true],
+            'qty' => ['type' => 'num'],
+            'uom' => ['type' => 'text', 'max' => 20],
+            'ket' => ['type' => 'text'],
+        ]],
+        'other_status' => ['type' => 'st', 'from' => 'mulai', 'to' => 'akhir', 'fields' => [
+            'st' => ['type' => 'text', 'max' => 50, 'required' => true],
+            'nilai' => ['type' => 'text'],
+            'mulai' => ['type' => 'date', 'required' => true],
+            'akhir' => ['type' => 'date'],
+            'ket' => ['type' => 'text'],
+        ]],
+        // height and weight of Contact & Address, one row (QA, 08-12-2026: they were never saved)
+        'physical' => ['fields' => [
+            'tinggi' => ['type' => 'num'],
+            'berat' => ['type' => 'num'],
+        ]],
+        'document' => ['name' => 'nama', 'from' => 'tgl', 'to' => 'exp', 'fields' => [
+            'nama' => ['type' => 'text', 'required' => true],
+            'no' => ['type' => 'text', 'max' => 100],
+            'rev' => ['type' => 'text', 'max' => 20],
+            'tgl' => ['type' => 'date'],
+            'exp' => ['type' => 'date'],
+            'file' => ['type' => 'text', 'max' => 255],
         ]],
     ],
 

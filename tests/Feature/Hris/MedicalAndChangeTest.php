@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 /** All people, numbers and amounts in these tests are fictional. */
 class MedicalAndChangeTest extends HrisTestCase
 {
-    private function person(string $no, string $level, string $join, string $gender = 'Female'): int
+    private function worker(string $no, string $level, string $join, string $gender = 'Female'): int
     {
         return DB::connection('hris')->table('employees')->insertGetId(['employee_no' => $no, 'full_name' => "PERSON $no", 'employment_status' => 'Active', 'company_code' => 'O01', 'department_code' => 'D1',
             'job_title_code' => 'J1', 'job_level_code' => $level, 'employee_type_code' => 'PMN', 'physical_location_code' => 'KP01', 'payroll_location_code' => 'KP01', 'join_date' => $join,
@@ -24,9 +24,9 @@ class MedicalAndChangeTest extends HrisTestCase
 
     public function test_medical_limits_follow_the_plafon_master_and_requests_count_as_used(): void
     {
-        $a = $this->person('0012', 'C1', '2020-01-01');
-        $b = $this->person('0013', 'C1', '2026-04-10', 'Male');
-        $this->person('0014', 'C1', '2020-01-01');
+        $a = $this->worker('0012', 'C1', '2020-01-01');
+        $b = $this->worker('0013', 'C1', '2026-04-10', 'Male');
+        $this->worker('0014', 'C1', '2020-01-01');
         $this->master('/ess_medical_type', 'RJ', 'Outpatient', ['kode' => 'RJ', 'gender' => 'All']);
         $this->master('/ess_medical_type', 'PN', 'Delivery', ['kode' => 'PN', 'gender' => 'Female']);
         $this->master('/ess_medical_plafon', 'RJ|2025-01-01|C1', 'RJ', ['kode_medical' => 'RJ', 'level' => 'C1', 'start_date' => '2025-01-01', 'plafon' => '6000000', 'plafon_proporsional' => 'Yes']);
@@ -76,8 +76,8 @@ class MedicalAndChangeTest extends HrisTestCase
 
     public function test_a_data_change_is_only_applied_when_posted_and_can_be_taken_back(): void
     {
-        $e = $this->person('0012', 'C1', '2020-01-01');
-        $other = $this->person('0013', 'C1', '2020-01-01');
+        $e = $this->worker('0012', 'C1', '2020-01-01');
+        $other = $this->worker('0013', 'C1', '2020-01-01');
         foreach (['/agama' => ['R1', 'Agama Satu'], '/status_pernikahan' => ['M1', 'Belum Menikah']] as $c => [$k, $n]) {
             $this->master($c, $k, $n, ['kode' => $k, 'nama' => $n]);
         }
@@ -119,7 +119,7 @@ class MedicalAndChangeTest extends HrisTestCase
 
     public function test_the_start_date_is_changed_through_a_data_change_request(): void
     {
-        $e = $this->person('0012', 'C1', '2020-01-01');
+        $e = $this->worker('0012', 'C1', '2020-01-01');
         DB::connection('hris')->table('employees')->where('id', $e)->update(['start_date' => '2020-01-01', 'resign_date' => '2026-12-31']);
         $this->account('admin1', $this->group('ADM', 'Administrator'));
         $this->signIn('admin1')->assertOk();

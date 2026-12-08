@@ -90,7 +90,8 @@ class FieldRules
                 if (isset($f['options_from'])) {
                     $name = $this->choice($f, $v);
 
-                    return [$name ?? $v, $name !== null ? null : 'Choose an active value from the master.'];
+                    // free: a value of the master becomes its name, any other words are kept (emergency relation, QA 08-12-2026)
+                    return [$name ?? $v, $name !== null || ! empty($f['free']) ? null : 'Choose an active value from the master.'];
                 }
 
                 return [$v, in_array($v, $f['options'] ?? [], true) ? null : 'Choose one of the values in the list.'];

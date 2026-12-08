@@ -76,7 +76,7 @@ class NewEmployeeTest extends HrisTestCase
     }
 
     /** another person, with other numbers */
-    private function person(string $no, array $change = []): array
+    private function hire(string $no, array $change = []): array
     {
         return array_replace_recursive(['profile' => ['employee_no' => $no, 'full_name' => 'Person '.$no], 'bank' => ['account' => '8'.crc32($no)],
             'lists' => ['id_card' => [['no' => 'X'.crc32($no)]]]], $change);
@@ -261,43 +261,43 @@ class NewEmployeeTest extends HrisTestCase
     public function test_numbers_are_unique_and_are_free_again_after_cancel(): void
     {
         $id = $this->add()->json('data.id');
-        $this->bad($this->person('N100'), 'profile.employee_no', 'This employee ID is already reserved by another new employee.');
-        $this->bad($this->person('N101', ['lists' => ['id_card' => [['no' => '3171-9999-0000-1111']]]]), 'lists.id_card', 'KTP: this number is already used by another new employee.');
-        $this->bad($this->person('N101', ['bank' => ['account' => self::ACCOUNT]]), 'bank.account', 'This account is already used by another new employee.');
+        $this->bad($this->hire('N100'), 'profile.employee_no', 'This employee ID is already reserved by another new employee.');
+        $this->bad($this->hire('N101', ['lists' => ['id_card' => [['no' => '3171-9999-0000-1111']]]]), 'lists.id_card', 'KTP: this number is already used by another new employee.');
+        $this->bad($this->hire('N101', ['bank' => ['account' => self::ACCOUNT]]), 'bank.account', 'This account is already used by another new employee.');
         // a family card is shared
-        $this->add($this->person('N101'))->assertStatus(201);
+        $this->add($this->hire('N101'))->assertStatus(201);
         $this->act($id, 'cancel', 'Not coming')->assertOk();
         [, $no] = $this->posted();
         $this->assertSame('N100', $no);
-        $this->bad($this->person('N100'), 'profile.employee_no', 'This employee ID is already used.');
+        $this->bad($this->hire('N100'), 'profile.employee_no', 'This employee ID is already used.');
         // the card of a posted employee is only a warning of the upload check (decision of the user, 02-12-2026)
-        $this->add($this->person('N102', ['lists' => ['id_card' => [['no' => self::CARD]]]]))->assertStatus(201);
+        $this->add($this->hire('N102', ['lists' => ['id_card' => [['no' => self::CARD]]]]))->assertStatus(201);
         // the upload check reads the same rule before saving, without saying who has the number
         $this->api('POST', 'new-employees/check-cards', ['cards' => [['tipe' => 'KTP', 'no' => '1234'], ['tipe' => 'ktp', 'no' => '3171-9999-0000-1111'], ['tipe' => 'Kartu Keluarga', 'no' => self::CARD]]])
             ->assertOk()->assertExactJson(['success' => true, 'data' => ['taken' => [], 'active' => [1], 'blocked' => []]]);
         // an automatic ID skips IDs that are used or reserved
-        $this->add($this->person('2026110001'))->assertStatus(201);
-        [, $auto] = $this->posted($this->person('', ['profile' => ['full_name' => 'Auto']]));
+        $this->add($this->hire('2026110001'))->assertStatus(201);
+        [, $auto] = $this->posted($this->hire('', ['profile' => ['full_name' => 'Auto']]));
         $this->assertSame('2026110002', $auto);
         // the same click twice
         $request = (string) Str::uuid();
-        $a = $this->add($this->person('N103'), $request)->assertStatus(201)->json('data.id');
-        $this->assertSame($a, $this->add($this->person('N103'), $request)->assertStatus(200)->json('data.id'));
+        $a = $this->add($this->hire('N103'), $request)->assertStatus(201)->json('data.id');
+        $this->assertSame($a, $this->add($this->hire('N103'), $request)->assertStatus(200)->json('data.id'));
     }
 
     public function test_requests_at_the_same_time_never_use_one_id_or_post_twice(): void
     {
         $add = fn (array $change) => ['new-employees', ['request_id' => (string) Str::uuid(), 'data' => $this->data($change)]];
-        $this->assertSame([201, 422, 422, 422], $this->together(array_map(fn ($i) => $add($this->person('SAME', ['bank' => ['account' => "90$i"], 'lists' => ['id_card' => [['no' => "Z$i"]]]])), range(1, 4))));
-        $this->assertSame([201, 422, 422], $this->together(array_map(fn ($i) => $add($this->person("K$i", ['lists' => ['id_card' => [['no' => self::CARD]]]])), range(1, 3))));
-        $id = $this->add($this->person('P1'))->json('data.id');
+        $this->assertSame([201, 422, 422, 422], $this->together(array_map(fn ($i) => $add($this->hire('SAME', ['bank' => ['account' => "90$i"], 'lists' => ['id_card' => [['no' => "Z$i"]]]])), range(1, 4))));
+        $this->assertSame([201, 422, 422], $this->together(array_map(fn ($i) => $add($this->hire("K$i", ['lists' => ['id_card' => [['no' => self::CARD]]]])), range(1, 3))));
+        $id = $this->add($this->hire('P1'))->json('data.id');
         $this->act($id, 'approve')->assertOk();
         $this->assertSame([200, 409, 409, 409], $this->together(array_fill(0, 4, ["new-employees/$id/post", ['version' => 2]])));
         $this->assertSame([1, 1], [DB::connection('hris')->table('employees')->count(), $this->audit('Post', 'Success')]);
         // automatic IDs of two people
         $ids = [];
         foreach ([1, 2] as $i) {
-            $ids[] = $x = $this->add($this->person('', ['profile' => ['full_name' => "Auto $i"], 'bank' => ['account' => "70$i"], 'lists' => ['id_card' => [['no' => "Q$i"]]]]))->assertStatus(201)->json('data.id');
+            $ids[] = $x = $this->add($this->hire('', ['profile' => ['full_name' => "Auto $i"], 'bank' => ['account' => "70$i"], 'lists' => ['id_card' => [['no' => "Q$i"]]]]))->assertStatus(201)->json('data.id');
             $this->act($x, 'approve')->assertOk();
         }
         $this->assertSame([200, 200], $this->together(array_map(fn ($x) => ["new-employees/$x/post", ['version' => 2]], $ids)));
@@ -308,7 +308,7 @@ class NewEmployeeTest extends HrisTestCase
     public function test_a_user_only_works_with_candidates_in_the_scope_and_needs_the_buttons(): void
     {
         $id = $this->add()->json('data.id');
-        $other = $this->add($this->person('N200', ['profile' => ['company_code' => 'J26']]))->assertStatus(201)->json('data.id');
+        $other = $this->add($this->hire('N200', ['profile' => ['company_code' => 'J26']]))->assertStatus(201)->json('data.id');
         $g = $this->group('HR', 'Ordinary', ['/new_employee' => ['Add', 'Edit']], ['member_rule' => '{"trustee":"Selected"}']);
         DB::connection('hris')->table('access_group_companies')->insert(['group_id' => $g, 'company_code' => 'O01']);
         $this->account('hr1', $g);
@@ -317,9 +317,9 @@ class NewEmployeeTest extends HrisTestCase
         $this->api('GET', "new-employees/$other")->assertStatus(404);
         $this->act($other, 'cancel', 'x')->assertStatus(404);
         $this->act($id, 'approve')->assertStatus(403);
-        $this->bad($this->person('N300', ['profile' => ['company_code' => 'J26']]), 'profile.company_code', 'This company, location, organization or job level is outside your data access.');
+        $this->bad($this->hire('N300', ['profile' => ['company_code' => 'J26']]), 'profile.company_code', 'This company, location, organization or job level is outside your data access.');
         // a candidate cannot be moved out of the scope either
-        $data = $this->data($this->person('N100', ['profile' => ['company_code' => 'J26']]));
+        $data = $this->data($this->hire('N100', ['profile' => ['company_code' => 'J26']]));
         $this->api('PUT', "new-employees/$id", ['version' => 1, 'data' => $data])->assertStatus(422);
         $this->api('PUT', "new-employees/$id", ['version' => 9, 'data' => $this->data()])->assertStatus(409);
         // not through the general transactions
