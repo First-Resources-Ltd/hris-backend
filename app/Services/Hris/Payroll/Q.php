@@ -59,6 +59,11 @@ final class Q
         return self::n($v)->toScale(0, RoundingMode::FLOOR)->toBigRational();
     }
 
+    public static function ceil(mixed $v): BigRational
+    {
+        return self::n($v)->toScale(0, RoundingMode::CEILING)->toBigRational();
+    }
+
     public static function cmp(mixed $a, mixed $b): int
     {
         return self::n($a)->compareTo(self::n($b));

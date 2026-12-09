@@ -154,7 +154,8 @@ class Engine
         $x['loan'] = Q::n(0);
         $x['loans'] = [];
         foreach ($this->data->loans($e['id']) as $l) {
-            $due = LoanSchedule::at($l, $p)['due'];
+            // a loan written off (eliminated) is not taken from that month on, also when its tenor was not shortened (migrated loans)
+            $due = ! empty($l['eliminated']) && substr((string) $l['eliminated'], 0, 7) <= $p ? Q::n(0) : LoanSchedule::at($l, $p)['due'];
             $x['loan'] = Q::add($x['loan'], $due);
             // the slip shows the loans per salary item (D01 Pinjaman Perusahaan, D02 Pinjaman Koperasi), as the old HRIS
             if (! Q::zero($due)) {

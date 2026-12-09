@@ -3,6 +3,7 @@
 namespace App\Services\Hris\Transactions;
 
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\Payroll\Q;
 use App\Services\Hris\SalaryVault;
 use Illuminate\Support\Facades\DB;
 use LogicException;
@@ -16,9 +17,9 @@ class LoanModule extends Module
     public function prepare(array $data, ?object $employee = null): array
     {
         $data['tenor'] = $data['tenor'] === '' ? '1' : $data['tenor'];
-        // whole rupiah, half up
+        // whole rupiah, rounded up as the old HRIS; the last installment is the rest of the loan (LoanSchedule)
         if ($data['amount_per_month'] === '' && preg_match('/^[1-9]\d{0,11}$/', $data['tenor'])) {
-            $data['amount_per_month'] = bcadd(bcdiv($data['total'], $data['tenor'], 10), '0.5', 0);
+            $data['amount_per_month'] = Q::text(Q::ceil(Q::div($data['total'], $data['tenor'])));
         }
 
         return $data;

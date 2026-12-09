@@ -327,6 +327,22 @@ class TransactionController extends HrisController
                 throw new HrisStop(409, 'CHANGED', 'Someone else changed this record. Reload it and try again.');
             }
             $saved = $this->opened($row, 'data');
+            // Policy PCN "Enable to change Effective Date when Posting PCN" (the user, 09-12-2026): the date given with Post is checked and kept
+            $field = $action === 'post' || $alsoPost ? $module?->dateOnPost() : null;
+            $date = $request->input('effective_date');
+            if (is_string($date) && $date !== '' && $date !== ($saved[$field ?? ''] ?? null)) {
+                if ($field === null) {
+                    throw new HrisStop(409, 'POLICY', 'The policy does not allow changing the effective date when posting. Nothing was changed.');
+                }
+                if (! preg_match('/^\d{4}-\d\d-\d\d$/', $date) || ! checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4))) {
+                    throw ValidationException::withMessages(['effective_date' => 'Give the date as YYYY-MM-DD.']);
+                }
+                $saved[$field] = $date;
+            }
+            $why = $action === 'approve' ? $module?->refusesApproval($saved) : null;
+            if ($why !== null) {
+                throw new HrisStop(409, 'POLICY', $why);
+            }
             $wait = in_array($action, ['approve', 'post'], true) ? $module?->notDue($saved) : null;
             if ($wait !== null) {
                 throw new HrisStop(409, 'NOT_DUE', $wait);

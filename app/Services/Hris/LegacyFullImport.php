@@ -541,11 +541,18 @@ class LegacyFullImport
         $P = self::OLD.'payroll_2026';
         $rows = $this->old()->table("$P.trn_pinjaman")->whereNotNull('approved_at')->whereNull('rejected_at')->whereNull('canceled_at')->get()
             ->filter(fn ($r) => (int) $r->tenor > 0 && date('Y-m-d', strtotime($this->d($r->tanggal_efektif).' +'.((int) $r->tenor - 1).' months')) >= self::FROM);
+        // the installment of the old schedule (trn_pinjaman_detail, first period): the old HRIS rounds it up and the last one is the rest,
+        // so total / tenor rounded is 1 rupiah off (the user, 09-12-2026)
+        $first = [];
+        foreach ($rows->pluck('id')->chunk(2000) as $ids) {
+            $this->old()->table("$P.trn_pinjaman_detail")->whereIn('id_trn_pinjaman', $ids->all())->orderBy('periode_pembayaran')->orderBy('id')
+                ->get(['id_trn_pinjaman', 'harga'])->each(function ($d) use (&$first) { $first[$d->id_trn_pinjaman] ??= (string) $d->harga; });
+        }
         foreach ($mine($rows) as $n => $list) {
             foreach ($list as $r) {
                 $b['/employee_loan'][] = ['id' => 'loan'.$r->id, 'nik' => $n, 'no_loan' => (string) $r->nomor_pinjaman, 'loan_type' => (string) $r->kode_tipe_pinjaman,
                     'handover_date' => $this->d($r->tanggal_diserahkan) ?? '', 'effective_date' => $this->d($r->tanggal_efektif), 'total' => Q::text((string) $r->harga), 'tenor' => (string) (int) $r->tenor,
-                    'amount_per_month' => Q::text(Q::round(Q::div((string) $r->harga, (int) $r->tenor))), 'eliminated' => $this->d($r->tanggal_eliminasi) ?? '',
+                    'amount_per_month' => Q::text($first[$r->id] ?? Q::round(Q::div((string) $r->harga, (int) $r->tenor))), 'eliminated' => $this->d($r->tanggal_eliminasi) ?? '',
                     'elim_reason' => (string) ($r->eliminated_reason ?? ''), 'status' => 'Posted', 'approved_at' => (string) $r->approved_at, 'posted_at' => (string) $r->approved_at, 'created_by' => 'Migration'];
             }
         }

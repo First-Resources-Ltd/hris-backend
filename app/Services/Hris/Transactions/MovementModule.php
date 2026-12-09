@@ -3,6 +3,7 @@
 namespace App\Services\Hris\Transactions;
 
 use App\Services\Hris\HrisTime;
+use App\Services\Hris\PolicyService;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -162,12 +163,54 @@ class MovementModule extends EmployeeModule
 
     public function savedProblems(array $data): array
     {
-        return $data['tanggal_awal_lokasi_fisik'] !== '' && $data['tanggal_awal_lokasi_fisik'] < $data['tanggal_efektif'] ? ['tanggal_awal_lokasi_fisik' => 'Must be on or after the Effective Date.'] : [];
+        $out = $data['tanggal_awal_lokasi_fisik'] !== '' && $data['tanggal_awal_lokasi_fisik'] < $data['tanggal_efektif'] ? ['tanggal_awal_lokasi_fisik' => 'Must be on or after the Effective Date.'] : [];
+        // Policy PCN "Limitation PCN Effective Date": the effective date is on day 1 to N of its month (the user, 09-12-2026)
+        $last = (int) $this->policy('pcn_lim_day');
+        if ($this->policy('pcn_lim') === 'Yes' && $last > 0 && preg_match('/^\d{4}-\d\d-(\d\d)$/', $data['tanggal_efektif'], $m) && (int) $m[1] > $last) {
+            $out['tanggal_efektif'] = "The policy allows an effective date from day 1 to day $last of a month.";
+        }
+
+        return $out;
     }
 
     public function notDue(array $data): ?string
     {
         return $this->notBefore($data['tanggal_efektif'], 'PCN');
+    }
+
+    /** Policy PCN "Not Allow to approve PCN that already past the effective date" (the user, 09-12-2026) */
+    public function refusesApproval(array $data): ?string
+    {
+        return $this->policy('pcn_appr_past') === 'Yes' && $data['tanggal_efektif'] < HrisTime::today()
+            ? 'The policy does not allow approving a PCN after its effective date ('.$data['tanggal_efektif'].'). Nothing was changed.' : null;
+    }
+
+    /** Policy PCN "Enable to change Effective Date when Posting PCN" (the user, 09-12-2026) */
+    public function dateOnPost(): ?string
+    {
+        return $this->policy('pcn_post_date') === 'Yes' ? 'tanggal_efektif' : null;
+    }
+
+    private function policy(string $key): string
+    {
+        return (string) (app(PolicyService::class)->value('emp', $key) ?? '');
+    }
+
+    /**
+     * The date from which the KPP or the BPJS TK registration of this PCN counts. When the payroll of the PCN month is already
+     * processed for the employee, the Policy PCN says: the PCN effective date (the user then runs the PPh 21 final process) or
+     * the first day of the next month (the user, 09-12-2026).
+     */
+    private function membershipDate(int $employee, string $kind, string $date): string
+    {
+        $setting = $kind === 'KPP' ? ($this->policy('pcn_kpp') ?: 'Postponed 1 month') : ($this->policy('pcn_bpjstk') ?: 'Same as PCN effective date');
+        if ($setting !== 'Postponed 1 month') {
+            return $date;
+        }
+        $processed = DB::connection('hris')->table('payroll_results as r')->join('payroll_runs as p', 'p.id', '=', 'r.run_id')
+            ->where('r.employee_id', $employee)->where('p.type', 'Salary')->where('p.period', substr($date, 0, 7))->where('r.status', '<>', 'Replaced')->exists();
+
+        return $processed ? (new DateTimeImmutable(substr($date, 0, 7).'-01'))->modify('+1 month')->format('Y-m-d') : $date;
     }
 
     public function post(object $row, array $data, object $employee, object $user): array
@@ -200,7 +243,11 @@ class MovementModule extends EmployeeModule
         if ($data['after_company'] !== '' || $data['after_location'] !== '' || $data['after_level'] !== '') {
             $codes = Membership::resolve(['company' => (string) ($values['company_code'] ?? $employee->company_code),
                 'location' => (string) ($values['physical_location_code'] ?? $employee->physical_location_code), 'level' => (string) ($values['job_level_code'] ?? $employee->job_level_code)]);
-            $undo['records'] = Membership::apply($employee->id, $codes, $data['tanggal_efektif'], $row->id, $user);
+            $undo['records'] = [];
+            foreach ($codes as $kind => $code) {
+                $at = in_array($kind, ['KPP', 'BPJS_EMPLOYMENT'], true) ? $this->membershipDate((int) $employee->id, $kind, $data['tanggal_efektif']) : $data['tanggal_efektif'];
+                array_push($undo['records'], ...Membership::apply($employee->id, [$kind => $code], $at, $row->id, $user));
+            }
         }
 
         return $undo;
@@ -297,8 +344,12 @@ class MovementModule extends EmployeeModule
     /** @return array{0:string, 1:string} the first and the last day of the extension */
     private function contract(array $data, object $employee): array
     {
-        // the contract starts on the Effective Date of the PCN (the user, 03-12-2026), not on the day after the current contract
+        // the contract starts on the Effective Date of the PCN (the user, 03-12-2026); with the Policy PCN "Set PCN Effective Date as
+        // Contract Start Date" = No it starts on the day after the current contract (the user, 09-12-2026)
         $start = $data['tanggal_efektif'];
+        if ($this->policy('pcn_contract_start') === 'No' && ($employee->contract_end ?? null)) {
+            $start = (new DateTimeImmutable((string) $employee->contract_end))->modify('+1 day')->format('Y-m-d');
+        }
 
         return [$start, $this->end($start, $this->months($data['kontrak_bulan']))];
     }

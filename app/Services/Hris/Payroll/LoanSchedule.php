@@ -25,8 +25,13 @@ final class LoanSchedule
             $in = $l['from'] <= $p && Rules::months($l['from'], $p) < $tenor;
             $n = max(0, min($tenor, Rules::months($l['from'], $p) + 1));
             $principal = Q::n($l['principal'] ?? 0);
+            $due = $in ? Q::n($l['amount']) : Q::n(0);
+            // the last installment is the rest of the loan, as the old HRIS (e.g. 361,667 + 361,667 + 361,666 = 1,085,000)
+            if ($in && $n === $tenor && Q::pos($principal)) {
+                $due = Q::max(0, Q::sub($principal, Q::mul($tenor - 1, $l['amount'])));
+            }
 
-            return ['due' => $in ? Q::n($l['amount']) : Q::n(0), 'n' => $n, 'done' => $n >= $tenor,
+            return ['due' => $due, 'n' => $n, 'done' => $n >= $tenor,
                 'left' => $n >= $tenor ? Q::n(0) : Q::max(0, Q::sub($principal, Q::mul($n, $l['amount'])))];
         }
         $left = Q::n($l['principal'] ?? 0);
@@ -49,7 +54,8 @@ final class LoanSchedule
                 continue;
             }
             $n++;
-            $d = Q::min($l['amount'], Q::max(0, $left));
+            // the last installment is the rest of the loan (as the old HRIS); the others the installment, never more than the rest
+            $d = $n === $tenor && Q::pos($l['principal'] ?? 0) ? Q::max(0, $left) : Q::min($l['amount'], Q::max(0, $left));
             $left = Q::sub($left, $d);
             if ($m === $p) {
                 $due = $d;

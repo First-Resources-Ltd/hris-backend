@@ -72,6 +72,18 @@ abstract class Module
         return null;
     }
 
+    /** Why the record may not be approved now (a policy), or null. */
+    public function refusesApproval(array $data): ?string
+    {
+        return null;
+    }
+
+    /** The field of the date that the user may change when posting (a policy), or null when it is fixed. */
+    public function dateOnPost(): ?string
+    {
+        return null;
+    }
+
     /** Decided on 1 December 2026: an SK and a PCN can be entered early, but count only from their effective date. */
     protected function notBefore(string $date, string $name): ?string
     {

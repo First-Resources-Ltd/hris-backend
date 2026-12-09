@@ -10,6 +10,51 @@
      "No approval (post on save)"
     ]
    },
+   "pcn_lim": {
+    "type": "sel",
+    "options": [
+     "No",
+     "Yes"
+    ]
+   },
+   "pcn_lim_day": {
+    "type": "num"
+   },
+   "pcn_appr_past": {
+    "type": "sel",
+    "options": [
+     "No",
+     "Yes"
+    ]
+   },
+   "pcn_post_date": {
+    "type": "sel",
+    "options": [
+     "No",
+     "Yes"
+    ]
+   },
+   "pcn_contract_start": {
+    "type": "sel",
+    "options": [
+     "Yes",
+     "No"
+    ]
+   },
+   "pcn_kpp": {
+    "type": "sel",
+    "options": [
+     "Same as PCN effective date",
+     "Postponed 1 month"
+    ]
+   },
+   "pcn_bpjstk": {
+    "type": "sel",
+    "options": [
+     "Same as PCN effective date",
+     "Postponed 1 month"
+    ]
+   },
    "jt_org": {
     "type": "sel",
     "options": [
