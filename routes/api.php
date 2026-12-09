@@ -42,7 +42,7 @@ use Illuminate\Support\Facades\Route;
 
 
 // HRIS: the old routes of the team are served only with HRIS_LEGACY_API=true (pen test 03-12-2026)
-if (! config('hris.legacy_api')) {
+if (! config('hris.legacy_api') && ! config('hris.business_trip')) {
     return;
 }
 
@@ -543,6 +543,14 @@ Route::middleware([CorsAuth::class, CaptureUserAgent::class])->group(function ()
         Route::patch('/issued_dinas_hotel_passenger', [DinasOMController::class, 'issued_dinas_hotel_passenger']);
         Route::patch('/dinas_transport_passenger_fee', [DinasOMController::class, 'fee_dinas_transport_passenger']);
         Route::patch('/dinas_hotel_passenger_fee', [DinasOMController::class, 'fee_dinas_hotel_passenger']);
+        // copied from api-hris 20be3777 / ead9e057 / 5a2968bb: realisation for finance, the purchase reports and the dashboards
+        Route::get('/dinas_realization', [\App\Http\Controllers\DinasRealizationController::class, 'index']);
+        Route::patch('/dinas_realization', [\App\Http\Controllers\DinasRealizationController::class, 'realize']);
+        Route::patch('/dinas_realization_cancel', [\App\Http\Controllers\DinasRealizationController::class, 'cancel']);
+        Route::get('/dashboard_dinas', [\App\Http\Controllers\DinasDashboardController::class, 'show']);
+        Route::get('/report_dinas_ticket', [\App\Http\Controllers\DinasPurchaseReportController::class, 'ticket']);
+        Route::get('/report_dinas_hotel', [\App\Http\Controllers\DinasPurchaseReportController::class, 'hotel']);
+        Route::get('/dashboard_medical', [\App\Http\Controllers\MedicalDashboardController::class, 'show']);
         Route::put('/dinas_header', [DinasOMEditController::class, 'update_dinas_header']);
         Route::post('/dinas_passenger', [DinasOMEditController::class, 'insert_dinas_passenger']);
         Route::put('/dinas_passenger', [DinasOMEditController::class, 'update_dinas_passenger']);

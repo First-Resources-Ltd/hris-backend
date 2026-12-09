@@ -11,6 +11,10 @@ class DinasAccessPermissionService
 {
     public function require_key(string $nik, string $token, string $key): void
     {
+        // a call of the HRIS Business Trip screens: HRIS checked this key as a User Group button before (BusinessTripController)
+        if ($nik !== '' && request()->attributes->get('hris_internal_nik') === $nik) {
+            return;
+        }
         if ($nik === '' || $token === '') {
             throw new HttpException(401, 'Authentication is required');
         }

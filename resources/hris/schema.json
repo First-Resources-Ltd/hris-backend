@@ -3070,16 +3070,40 @@
       "Yes",
       "No"
      ]
+    },
+    "sev_ok": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "faktor": {
+     "type": "num",
+     "required": false
+    },
+    "upmk": {
+     "type": "sel",
+     "required": false,
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    "faktor_upmk": {
+     "type": "num",
+     "required": false
+    },
+    "uang_pisah": {
+     "type": "num",
+     "required": false
+    },
+    "dasar_hukum": {
+     "type": "text",
+     "required": false
     }
    },
-   "extra": [
-    "faktor",
-    "faktor_upmk",
-    "upmk",
-    "uang_pisah",
-    "sev_ok",
-    "dasar_hukum"
-   ],
    "name": "nama",
    "parent": null,
    "from": null,

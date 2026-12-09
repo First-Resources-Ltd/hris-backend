@@ -20,6 +20,8 @@ class CheckAccess
     {
         $mode = config('access.mode');
         if ($mode === 'off' || $request->isMethod('OPTIONS')) return $next($request);
+        // HRIS checked the right of its user before (BusinessTripController, User Group buttons)
+        if (is_string($request->attributes->get('hris_internal_nik'))) return $next($request);
 
         $route = $this->routeName($request);
         $map = config('access_routes', []);

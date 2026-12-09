@@ -27,6 +27,17 @@ class BridgeToken
         if (! config('hris_bridge.enabled')) {
             return $this->refuse(404, 'Not found');
         }
+        // The recruitment portal when HRIS itself called it for a signed-in user (HRIS sends the portal its internal key and the NIK):
+        // the portal answers back with the same key and NIK, and that HRIS user's own rights apply (the user, 09-12-2026)
+        if ($mode !== 'ess' && $request->hasHeader('X-Internal-Key') && $request->bearerToken() === null) {
+            $key = (string) config('hris_portal.key');
+            $nik = trim((string) $request->header('X-Nik'));
+            if ($key === '' || ! hash_equals($key, (string) $request->header('X-Internal-Key')) || $nik === '' || strlen($nik) > 30) {
+                return $this->refuse(401, 'Token Invalid');
+            }
+
+            return $this->asUser($request, $next, $nik);
+        }
         $parts = explode('|', (string) $request->bearerToken(), 2);
         if (count($parts) !== 2 || ! ctype_digit($parts[0])) {
             return $this->refuse(401, "Request token can't be empty", true);
@@ -57,7 +68,14 @@ class BridgeToken
 
             return $next($request);
         }
-        $user = $this->sessions->userQuery()->where('u.employee_no', (string) $pat->nik)->first();
+
+        return $this->asUser($request, $next, (string) $pat->nik);
+    }
+
+    /** the HRIS user of the NIK, with its own rights */
+    private function asUser(Request $request, Closure $next, string $nik)
+    {
+        $user = $this->sessions->userQuery()->where('u.employee_no', $nik)->first();
         if (! $user || $user->status !== 'Active' || $user->group_status !== 'Active' || ($user->locked_until ?? null) > HrisTime::now() || SessionService::left($user)) {
             return $this->refuse(403, 'This NIK has no active HRIS user.');
         }

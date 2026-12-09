@@ -142,4 +142,60 @@ class RecruitmentBridgeTest extends HrisTestCase
         config(['hris_bridge.enabled' => false]);
         $this->bridge('POST', 'new_employee_form', $this->token('9900000001'), $body)->assertStatus(404);
     }
+    public function test_a_call_back_from_the_portal_with_the_internal_key_brings_every_section_into_new_employee(): void
+    {
+        // HRIS called the portal with its internal key and the NIK: the portal answers back the same way (the user, 09-12-2026)
+        config(['hris_portal.key' => 'test-internal-key']);
+        $this->account('hr1', $this->group('ADM', 'Administrator'), ['employee_no' => '9900000001']);
+        $this->master('/bpjs_tk', 'AVI', 'Aviation');
+        $this->master('/bpjs_tk', 'EST', 'Estate');
+        $this->master('/bpjs_kesehatan', 'KESA', 'Kes A');
+        $this->master('/bpjs_kesehatan', 'KESB', 'Kes B');
+        $this->master('/pph_template', 'UMUM', 'UMUM', ['is_default' => 'Yes']);
+        $this->master('/pph_template', 'EXPAT', 'EXPAT');
+        $this->master('/npp_bpjs_tk', 'NT1', 'NPP TK');
+        $this->master('/family_relation', '301', 'Father');
+        $in = fn (string $key, string $nik = '9900000001') => $this->withHeaders(['X-Internal-Key' => $key, 'X-Nik' => $nik]);
+        $body = $this->payload([
+            'family' => [['relasi' => 'anak', 'nama' => 'Anak Contoh', 'jekel' => 'L', 'kode_status_pernikahan' => 'MS001', 'tanggal_lahir' => '2021-01-01', 'masih_hidup' => 'yes'],
+                ['relasi' => 'suami', 'nama' => 'Suami Contoh', 'jekel' => 'L', 'kode_status_pernikahan' => 'MS004', 'tanggal_lahir' => '1990-01-01', 'masih_hidup' => 'yes', 'tanggal_nikah' => '2019-06-01']],
+            'formal_education' => [['nama_fakultas' => 'Fakultas Contoh']],
+            'pph_status' => [['kode_ptkp' => 'K/1', 'tanggal_awal' => '2026-12-14', 'ktp_as_npwp' => 'yes', 'link_to_payroll' => 'yes']],
+            'bpjs_tk' => [['kode_bpjs' => 'EST', 'kode_npp' => 'NT1', 'tanggal_membership' => '2026-12-14']],
+            // NK9 is not an HRIS NPP: left for HRIS to map at posting
+            'bpjs_kes' => [['kode_bpjs' => 'KESB', 'kode_npp' => 'NK9', 'tanggal_membership' => '2026-12-14', 'additional_employee' => 'yes', 'additional_family' => [1]]],
+            'last_spt' => [['spt_process' => '2026-11-30', 'spt13' => 45000000, 'spt18' => 1200000]],
+        ]);
+        $in('wrong-key')->json('POST', '/hris-bridge/new_employee_form', $body)->assertStatus(401);
+        $in('test-internal-key', '9999999999')->json('POST', '/hris-bridge/new_employee_form', $body)->assertStatus(403);
+        // only half of the last SPT: refused
+        $half = $body;
+        unset($half['last_spt'][0]['spt18']);
+        $in('test-internal-key')->json('POST', '/hris-bridge/new_employee_form', $half)->assertStatus(400)->assertJsonStructure(['errors' => ['last_spt.spt_process_date']]);
+
+        $id = $in('test-internal-key')->json('POST', '/hris-bridge/new_employee_form', $body)->assertOk()->json('data.id');
+        $this->signIn('hr1')->assertOk();
+        $d = $this->api('GET', "new-employees/$id")->assertOk()->json('data');
+        $this->assertSame('Open', $d['status']);
+        $x = $d['data'];
+        $this->assertSame(['', 'Yes', '2019-06-01', 'Fakultas Contoh'], [$x['lists']['family'][0]['kes'], $x['lists']['family'][1]['kes'], $x['lists']['family'][1]['tgl_nikah'], $x['lists']['education'][0]['fakultas']]);
+        $this->assertSame(['UMUM', 'EST', 'NT1', 'KESB', ''], [$x['tax']['pph_template'], $x['bpjs_employment']['template'], $x['bpjs_employment']['registration_code'],
+            $x['bpjs_health']['template'], $x['bpjs_health']['registration_code']]);
+        $this->assertSame('3171999900002222', $x['tax']['tax_number']);
+        $this->assertSame(['2026-11-30', '45000000', '1200000'], [$x['last_spt']['spt_process_date'], $x['last_spt']['spt_13'], $x['last_spt']['spt_18']]);
+
+        // approved and posted in HRIS: the templates, the family and a Last SPT record of the employee
+        foreach (['approve', 'post'] as $step) {
+            $v = (int) DB::connection('hris')->table('transactions')->where('id', $id)->value('version');
+            $r = $this->api('POST', "new-employees/$id/$step", ['version' => $v]);
+            $this->assertSame(200, $r->status(), $step.': '.$r->getContent());
+        }
+        $e = DB::connection('hris')->table('employees')->first();
+        $a = DB::connection('hris')->table('employee_assignments')->where('employee_id', $e->id)->pluck('code', 'type')->all();
+        $this->assertSame(['UMUM', 'EST', 'KESB'], [$a['PPH_TEMPLATE'], $a['BPJS_EMPLOYMENT'], $a['BPJS_HEALTH']]);
+        $spt = DB::connection('hris')->table('module_records')->where('collection', '/employee_last_spt')->where('employee_id', $e->id)->first();
+        $this->assertSame(['Active', "new-employee-$id"], [$spt->status, $spt->record_key]);
+        $this->assertSame(['spt_process_date' => '2026-11-30', 'spt_13' => '45000000', 'spt_18' => '1200000'], app(\App\Services\Hris\ModuleStore::class)->private($spt));
+        $this->assertStringNotContainsString('45000000', (string) $spt->data);
+    }
 }

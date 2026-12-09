@@ -10,6 +10,10 @@ return [
     // true = the old API of the team (routes/api.php, routes/web.php) is also served. HRIS does not use it: off unless needed
     'legacy_api' => env('HRIS_LEGACY_API', false),
 
+    // on = the Business Trip screens of HRIS use the old routes of the ESS data inside this process (BusinessTripController); outside
+    // callers still get 404 while legacy_api is off (Middleware\Hris\LegacyInternalOnly, the user 09-12-2026)
+    'business_trip' => filter_var(env('HRIS_BUSINESS_TRIP', false), FILTER_VALIDATE_BOOLEAN) || env('HRIS_BUSINESS_TRIP') === 'on',
+
     // address of the HRIS screens, e.g. https://hris.company.com; other websites may not send requests
     'origin' => env('HRIS_ORIGIN', env('APP_URL')),
 

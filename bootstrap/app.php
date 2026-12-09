@@ -39,6 +39,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
 
         $middleware->redirectGuestsTo('api/expired');
+        // the old API answers outside callers only with HRIS_LEGACY_API=true (HRIS Business Trip calls it inside the process)
+        $middleware->api(prepend: [\App\Http\Middleware\Hris\LegacyInternalOnly::class]);
         $middleware->use([
             // \Illuminate\Http\Middleware\TrustHosts::class,
             \Illuminate\Http\Middleware\TrustProxies::class,

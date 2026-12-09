@@ -298,6 +298,8 @@ class AuthController extends HrisController
             'locations' => $this->scopeLocations($u),
             // null = all menus
             'menus' => $due ? [] : $this->access->menus($u),
+            // the recruitment actions of the old app the user may do, from its menus and buttons (RecruitmentAccess)
+            'rec_keys' => $due ? [] : app(\App\Services\Hris\RecruitmentAccess::class)->keys($u),
         ];
     }
 }

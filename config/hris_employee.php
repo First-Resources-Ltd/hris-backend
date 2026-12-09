@@ -46,6 +46,8 @@ return [
             'tgl' => ['type' => 'date', 'past' => true],
             'hidup' => $yesNo,
             'tgl_wafat' => ['type' => 'date', 'past' => true],
+            // the marriage date of a husband or wife (the Akta Nikah; the old api-hris family had it, the user 09-12-2026)
+            'tgl_nikah' => ['type' => 'date', 'past' => true],
             'kawin' => ['type' => 'sel', 'options' => ['Single', 'Married', 'Widowed']],
             'kerja' => ['type' => 'text'],
             'pek' => ['type' => 'text'],
@@ -60,6 +62,8 @@ return [
             'tipe' => ['type' => 'sel', 'options' => ['Formal', 'Non Formal'], 'required' => true],
             'jenjang' => $education + ['required' => true],
             'jurusan' => ['type' => 'text'],
+            // the faculty (the old api-hris education had it, the user 09-12-2026)
+            'fakultas' => ['type' => 'text'],
             'inst' => ['type' => 'text', 'required' => true],
             'kota' => ['type' => 'text'],
             'mulai_th' => $year,

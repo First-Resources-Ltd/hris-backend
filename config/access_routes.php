@@ -1198,6 +1198,14 @@ $routes = [
     'GET idp_report_expired' => ['hris_web.development.idp.view', 'hris_web.development.talent_development.view'],
     'GET idp_all' => ['hris_web.development.idp.view', 'hris_web.development.talent_development.view'],
     'GET talent_development' => 'hris_web.development.talent_development.view',
+    // copied from api-hris (20be3777, ead9e057, 5a2968bb): business trip realisation, purchase reports and dashboards
+    'GET dinas_realization' => 'hris_web.om.ess_transport_accommodation.view',
+    'PATCH dinas_realization' => 'hris_web.om.ess_transport_accommodation.issue',
+    'PATCH dinas_realization_cancel' => 'hris_web.om.ess_transport_accommodation.issue',
+    'GET dashboard_dinas' => 'hris_web.om.ess_dinas_dashboard.view',
+    'GET report_dinas_ticket' => 'hris_web.om.ess_dinas_purchase_report.view',
+    'GET report_dinas_hotel' => 'hris_web.om.ess_dinas_purchase_report.view',
+    'GET dashboard_medical' => 'hris_web.om.ess_medical_dashboard.view',
 ];
 
 // Routes added for the new web-hris live next to their route file: config/access_routes/<group>.php (same format).

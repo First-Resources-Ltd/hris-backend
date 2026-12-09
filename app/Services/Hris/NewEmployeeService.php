@@ -57,7 +57,7 @@ class NewEmployeeService
     {
         $in = ['profile' => $data['profile'], 'lists' => []];
         foreach (config('hris_new_employee.parts') as $part => $fields) {
-            $in[$part] = array_filter($data[$part], fn ($v, $k) => empty($fields[$k]['secret']) && $v !== '', ARRAY_FILTER_USE_BOTH);
+            $in[$part] = array_filter($data[$part] ?? [], fn ($v, $k) => empty($fields[$k]['secret']) && $v !== '', ARRAY_FILTER_USE_BOTH);
         }
         foreach ($data['lists'] as $list => $rows) {
             $in['lists'][$list] = array_map(fn ($r) => $r['data'] + ['key' => $r['key']], $rows);
@@ -157,7 +157,7 @@ class NewEmployeeService
         }
         $h = $data['bpjs_health'];
         $member = $h['is_member'] !== 'No';
-        $add('BPJS_HEALTH', ['code' => $this->firstActive('/bpjs_kesehatan'), 'is_member' => $member, 'reason_code' => $member ? '' : $h['reason_code'],
+        $add('BPJS_HEALTH', ['code' => ($h['template'] ?? '') !== '' ? $h['template'] : $this->firstActive('/bpjs_kesehatan'), 'is_member' => $member, 'reason_code' => $member ? '' : $h['reason_code'],
             'registration_code' => $member ? $h['registration_code'] : '', 'effective_from' => $from('bpjs_health')] + $this->number('member_no', $member ? $h['member_no'] ?? null : null));
         $t = $data['bpjs_employment'];
         $add('BPJS_EMPLOYMENT', ['code' => $t['template'] !== '' ? $t['template'] : $this->firstActive('/bpjs_tk'), 'is_member' => true,
@@ -166,6 +166,14 @@ class NewEmployeeService
         if ($b['account_type'] !== '') {
             $this->db()->table('employee_bank_accounts')->insert($empty(['bank_code' => $b['bank_code'], 'account_holder' => $b['account_holder'], 'account_type' => $b['account_type']])
                 + $this->number('account', $b['account'] ?? null) + ['employee_id' => $id, 'effective_from' => $p['join_date'], 'is_active' => true, 'source_transaction_id' => $transactionId] + $by);
+        }
+        // the last SPT income: a Last SPT record of the employee, its fields kept private as that menu keeps them
+        $s = $data['last_spt'] ?? [];
+        if (($s['spt_13'] ?? '') !== '' && ($s['spt_13'] ?? null) !== null) {
+            $key = 'new-employee-'.$transactionId;
+            $this->db()->table('module_records')->insert(app(ModuleStore::class)->columns('/employee_last_spt', $key, [], ['spt_process_date' => $s['spt_process_date'], 'spt_13' => $s['spt_13'], 'spt_18' => $s['spt_18']])
+                + ['collection' => '/employee_last_spt', 'record_key' => $key, 'employee_id' => $id, 'company_code' => $p['company_code'], 'location_code' => $p['physical_location_code'],
+                    'department_code' => $p['department_code'], 'job_level_code' => $p['job_level_code'], 'status' => 'Active', 'created_at' => $by['created_at'], 'created_by' => $user->id]);
         }
 
         return [$id, $no];
@@ -194,6 +202,9 @@ class NewEmployeeService
         foreach (['employee_details', 'employee_assignments', 'employee_bank_accounts'] as $table) {
             $this->db()->table($table)->where('employee_id', $employeeId)->where('is_active', true)->update(['is_active' => false, 'version' => DB::raw('version + 1')] + $by);
         }
+        // the Last SPT that posting added
+        $this->db()->table('module_records')->where('collection', '/employee_last_spt')->where('employee_id', $employeeId)->where('record_key', 'like', 'new-employee-%')
+            ->where('status', 'Active')->update(['status' => 'Inactive', 'version' => DB::raw('version + 1')] + $by);
         $e = $this->db()->table('employees')->where('id', $employeeId)->lockForUpdate()->first(['data']);
         $this->db()->table('employees')->where('id', $employeeId)->update(['employee_no' => EmployeeScope::UNPOSTED.$employeeId, 'employment_status' => 'Inactive',
             'version' => DB::raw('version + 1'), 'data' => json_encode(['unposted' => true] + (json_decode($e->data ?? '{}', true) ?: []))] + $by);
@@ -232,6 +243,10 @@ class NewEmployeeService
             $this->error('lists.job_experience', 'Add at least one work experience (not needed for a fresh graduate).');
         }
         $this->bankAndBpjs($d, $id);
+        $spt = array_filter([$d['last_spt']['spt_process_date'] ?? '', $d['last_spt']['spt_13'] ?? '', $d['last_spt']['spt_18'] ?? ''], fn ($v) => $v !== '' && $v !== null);
+        if ($spt && count($spt) < 3) {
+            $this->error('last_spt.spt_process_date', 'Fill the SPT process date, SPT 13 and SPT 18, or leave all three empty.');
+        }
         $this->stop();
 
         return $d;

@@ -58,6 +58,8 @@ return [
             'effective_from' => $date,
         ],
         'bpjs_health' => [
+            // the BPJS Kesehatan template (as the C&B proposal of a candidate); empty = the first active one (the user, 09-12-2026)
+            'template' => $ref('/bpjs_kesehatan', false),
             'is_member' => ['type' => 'bool'],
             'reason_code' => $ref('/bpjs_kes_reason', false),
             'registration_code' => $ref('/npp_bpjs_kes', false),
@@ -69,6 +71,13 @@ return [
             'registration_code' => $ref('/npp_bpjs_tk', false),
             'member_no' => $number,
             'effective_from' => $date,
+        ],
+        // the last SPT income of an employee who moves in mid-year (all three or none); posting adds it to Last SPT (/employee_last_spt),
+        // as the old api-hris draft did (the user, 09-12-2026)
+        'last_spt' => [
+            'spt_process_date' => $date,
+            'spt_13' => ['type' => 'money'],
+            'spt_18' => ['type' => 'money'],
         ],
     ],
 

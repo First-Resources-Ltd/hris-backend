@@ -61,20 +61,27 @@ class RecruitmentNewEmployee
             'is_fresh_graduate' => $jobs ? 'No' : 'Yes',
         ]];
 
+        // the additional BPJS Kesehatan members: 0-based positions in the family list (old api-hris) => "kes" of that family row
+        $kes = array_map('intval', (array) ($rows('bpjs_kes')[0]['additional_family'] ?? []));
+        $family = $rows('family');
+        $cards = $rows('identity_card');
         $out['lists'] = [
-            'family' => array_map(fn ($f) => [
+            'family' => array_map(fn ($f, $i) => [
                 'rel' => $this->relation((string) ($f['relasi'] ?? '')),
                 'nama' => (string) ($f['nama'] ?? ''),
                 'jk' => match ($f['jekel'] ?? null) { 'L' => 'Male', 'P' => 'Female', default => '' },
                 'tgl' => (string) ($f['tanggal_lahir'] ?? ''),
                 'hidup' => ($f['masih_hidup'] ?? 'yes') === 'no' ? 'No' : 'Yes',
                 'kawin' => self::MARRIED[$f['kode_status_pernikahan'] ?? ''] ?? '',
-            ], $rows('family')),
+                'tgl_nikah' => (string) ($f['tanggal_nikah'] ?? ''),
+                'kes' => in_array($i, $kes, true) ? 'Yes' : '',
+            ], $family, array_keys($family)),
             'education' => array_map(fn ($e) => [
                 'tipe' => 'Formal',
                 'jenjang' => $this->byName('/jenjang_pendidikan', (string) ($e['tingkat_edukasi'] ?? '')),
                 'inst' => $this->nameOf('/institusi_pendidikan', (string) ($e['kode_institusi'] ?? '')),
                 'jurusan' => $this->nameOf('/jurusan_pendidikan', (string) ($e['kode_jurusan_pendidikan'] ?? '')),
+                'fakultas' => (string) ($e['nama_fakultas'] ?? ''),
                 'mulai_th' => (string) ($e['tahun_mulai'] ?? ''),
                 'lulus' => (string) ($e['tahun_akhir'] ?? ''),
                 'ipk' => (string) ($e['gpa_score'] ?? ''),
@@ -112,16 +119,30 @@ class RecruitmentNewEmployee
             ], fn ($v) => $v !== '');
         }
         $tax = $rows('pph_status')[0] ?? [];
-        if ($tax) {
-            $out['tax'] = array_filter(['ptkp' => (string) ($tax['kode_ptkp'] ?? ''), 'tax_number' => (string) ($tax['nomor_npwp'] ?? ''),
-                'effective_from' => (string) ($tax['tanggal_awal'] ?? '')], fn ($v) => $v !== '');
+        // a WNI uses the KTP number as the NPWP (ktp_as_npwp yes and no NPWP number sent)
+        $ktp = collect($cards)->first(fn ($c) => strtoupper((string) ($c['tipe_kartu'] ?? '')) === 'KTP')['nomor_kartu'] ?? '';
+        $npwp = (string) ($tax['nomor_npwp'] ?? '');
+        if ($npwp === '' && ($tax['ktp_as_npwp'] ?? '') === 'yes') {
+            $npwp = (string) $ktp;
         }
-        foreach (['bpjs_kes' => 'bpjs_health', 'bpjs_tk' => 'bpjs_employment'] as $old => $new) {
+        // the PPh template: the one payroll's criteria picked (its code or name), else the default template, as the old api-hris
+        // filled it from its mapping; the KPP is mapped again when the employee is posted (Membership)
+        $pph = (string) ($tax['kode_pph_template'] ?? '');
+        $out['tax'] = array_filter(['ptkp' => (string) ($tax['kode_ptkp'] ?? ''), 'tax_number' => $npwp, 'effective_from' => (string) ($tax['tanggal_awal'] ?? ''),
+            'kpp' => (string) ($tax['kode_kpp'] ?? ''), 'pph_template' => $pph !== '' ? $this->codeOrName('/pph_template', $pph) : $this->defaultCode('/pph_template')], fn ($v) => $v !== '');
+        // BPJS: the template the C&B proposal used; the NPP (BU) when HRIS knows it, else HRIS maps it at posting (Membership)
+        foreach (['bpjs_kes' => ['bpjs_health', '/npp_bpjs_kes'], 'bpjs_tk' => ['bpjs_employment', '/npp_bpjs_tk']] as $old => [$new, $npp]) {
             $b = $rows($old)[0] ?? [];
-            $b = array_filter(['member_no' => (string) ($b['nomor_member'] ?? ''), 'effective_from' => (string) ($b['tanggal_membership'] ?? '')], fn ($v) => $v !== '');
+            $b = array_filter(['template' => (string) ($b['kode_bpjs'] ?? ''), 'registration_code' => $this->known($npp, (string) ($b['kode_npp'] ?? '')),
+                'member_no' => (string) ($b['nomor_member'] ?? ''), 'effective_from' => (string) ($b['tanggal_membership'] ?? '')], fn ($v) => $v !== '');
             if ($b) {
                 $out[$new] = $b;
             }
+        }
+        $spt = $rows('last_spt')[0] ?? [];
+        if ($spt) {
+            $out['last_spt'] = array_filter(['spt_process_date' => (string) ($spt['spt_process'] ?? ''), 'spt_13' => (string) ($spt['spt13'] ?? ''), 'spt_18' => (string) ($spt['spt18'] ?? '')],
+                fn ($v) => $v !== '');
         }
 
         return $out;
@@ -153,6 +174,27 @@ class RecruitmentNewEmployee
         $key = DB::connection('hris')->table('master_records')->where('collection', $collection)->where('status', '!=', 'Deleted')->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($name))])->value('record_key');
 
         return (string) ($key ?? $name);
+    }
+
+    /** a master code given as its code or its name; the text itself when neither is found (New Employee then says what is wrong) */
+    private function codeOrName(string $collection, string $text): string
+    {
+        $q = DB::connection('hris')->table('master_records')->where('collection', $collection)->where('status', 'Active');
+
+        return (string) ((clone $q)->where('record_key', $text)->value('record_key') ?? (clone $q)->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($text))])->value('record_key') ?? $text);
+    }
+
+    /** the active record marked as the default (is_default Yes), or '' */
+    private function defaultCode(string $collection): string
+    {
+        return (string) (DB::connection('hris')->table('master_records')->where('collection', $collection)->where('status', 'Active')
+            ->where('data->is_default', 'Yes')->orderBy('record_key')->value('record_key') ?? '');
+    }
+
+    /** the code when it is an active record of the master, else '' */
+    private function known(string $collection, string $code): string
+    {
+        return $code !== '' && DB::connection('hris')->table('master_records')->where('collection', $collection)->where('record_key', $code)->where('status', 'Active')->exists() ? $code : '';
     }
 
     /** the name of a master record by its code; the code itself when there is none */

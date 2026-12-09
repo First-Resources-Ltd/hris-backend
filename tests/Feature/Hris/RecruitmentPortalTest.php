@@ -40,7 +40,7 @@ class RecruitmentPortalTest extends HrisTestCase
         // reading only: no button, so no change
         $this->api('POST', 'recruitment-portal/candidates', ['x' => 1])->assertStatus(403);
         // not a known address, a second path, a strange part
-        $this->api('GET', 'recruitment-portal/alasan')->assertStatus(404);
+        $this->api('GET', 'recruitment-portal/nothing-here')->assertStatus(404);
         $this->api('GET', 'recruitment-portal/candidates/..%2Fx')->assertStatus(404);
         $this->api('GET', 'recruitment-portal/candidates/../x')->assertStatus(404);
         $this->api('GET', 'recruitment-portal/candidates/.x')->assertStatus(404);
@@ -59,16 +59,40 @@ class RecruitmentPortalTest extends HrisTestCase
         $this->api('GET', 'recruitment-portal/candidates')->assertStatus(422);
     }
 
+    public function test_a_file_of_the_portal_comes_back_as_a_download_and_an_upload_goes_on_as_multipart(): void
+    {
+        Http::fake(['portal.test/api/candidates/CAND1/cv' => Http::response('%PDF-1.4 cv', 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'attachment; filename="cv rina.pdf"']),
+            'portal.test/api/document-administrations/*' => Http::response($this->sealed(['success' => true, 'data' => ['id' => 9]]))]);
+        $this->account('rec1', $this->group('REC', 'Ordinary', ['/recruitment_process' => ['Add', 'Edit']]), ['employee_no' => 'E001']);
+        $this->signIn('rec1')->assertOk();
+
+        $r = $this->api('GET', 'recruitment-portal/candidates/CAND1/cv')->assertOk();
+        $this->assertSame('%PDF-1.4 cv', $r->getContent());
+        $this->assertSame('application/pdf', $r->headers->get('Content-Type'));
+        $this->assertStringStartsWith('attachment; filename="cv rina.pdf"', (string) $r->headers->get('Content-Disposition'));
+
+        $this->api('POST', 'recruitment-portal/document-administrations/CAND1', ['kode_dokumen' => 'KTP', '_files' => ['file' => ['name' => '../ktp.pdf', 'content' => base64_encode('%PDF ktp')]]])
+            ->assertOk()->assertJsonPath('data.id', 9);
+        $this->api('POST', 'recruitment-portal/document-administrations/CAND1', ['_files' => ['file' => ['name' => 'x.pdf', 'content' => '***']]])->assertStatus(422);
+        $this->api('PUT', 'recruitment-portal/document-administrations/CAND1', ['_files' => ['file' => ['name' => 'y.pdf', 'content' => base64_encode('%PDF y')]]])->assertOk();
+        Http::assertSent(fn (Sent $r) => $r->method() === 'POST' && $r->isMultipart() && collect($r->data())->contains(fn ($p) => $p['name'] === '_method' && $p['contents'] === 'PUT'));
+        Http::assertSent(fn (Sent $r) => $r->method() === 'POST' && str_contains($r->url(), 'document-administrations/CAND1') && $r->isMultipart()
+            && collect($r->data())->contains(fn ($p) => $p['name'] === 'kode_dokumen' && $p['contents'] === 'KTP')
+            && collect($r->data())->contains(fn ($p) => $p['name'] === 'file' && $p['filename'] === 'ktp.pdf' && $p['contents'] === '%PDF ktp')
+            && ! collect($r->data())->contains(fn ($p) => str_starts_with($p['name'], '_files')));
+    }
+
     public function test_a_change_is_in_the_audit_and_a_fault_of_the_portal_shows_no_details(): void
     {
         Http::fake(['portal.test/api/interviews' => Http::response($this->sealed(['success' => true])),
             'portal.test/api/mcus' => Http::response('SQLSTATE secret details', 500)]);
-        $this->account('rec1', $this->group('REC', 'Ordinary', ['/recruitment_process' => ['Add']]), ['employee_no' => 'E001']);
+        // scheduling an interview is the old right schedule_interview: the Edit button of Recruitment Process
+        $this->account('rec1', $this->group('REC', 'Ordinary', ['/recruitment_process' => ['Add', 'Edit']]), ['employee_no' => 'E001']);
         $this->signIn('rec1')->assertOk();
 
         $this->api('POST', 'recruitment-portal/interviews', ['candidate' => 3])->assertOk()->assertJsonPath('success', true);
         Http::assertSent(fn (Sent $r) => $r->method() === 'POST' && $r['candidate'] === 3);
-        $this->assertTrue(DB::connection('hris')->table('audit_logs')->where('action', 'Add')->where('route', '/recruitment_process')->exists());
+        $this->assertTrue(DB::connection('hris')->table('audit_logs')->where('route', '/recruitment_process')->whereIn('action', ['Add', 'Edit'])->exists());
 
         $r = $this->api('POST', 'recruitment-portal/mcus', [])->assertStatus(502);
         $this->assertStringNotContainsString('SQLSTATE', $r->getContent());
@@ -82,11 +106,52 @@ class RecruitmentPortalTest extends HrisTestCase
         $this->signIn('add')->assertOk();
         $this->api('POST', 'recruitment-portal/talent-requests/PTK2026120001/od-verify')->assertStatus(403);
         $this->api('PUT', 'recruitment-portal/talent-requests/PTK2026120001/recruiter', ['nik_recruiter' => 'E9'])->assertOk();
-        // the vacancy of a PTK belongs to the menu Job Vacancy
+        // posting the vacancy is the Post button of Employee Request (old key post_vacancy); editing it is Edit of Job Vacancy
         $this->api('POST', 'recruitment-portal/talent-requests/PTK2026120001/vacancy')->assertStatus(403);
+        $this->api('PUT', 'recruitment-portal/talent-requests/PTK2026120001/vacancy')->assertStatus(403);
         $this->signIn('od')->assertOk();
         $this->api('POST', 'recruitment-portal/talent-requests/PTK2026120001/od-verify', ['catatan' => 'ok'])->assertOk();
         Http::assertSent(fn (Sent $r) => str_ends_with($r->url(), '/api/talent-requests/PTK2026120001/od-verify'));
+    }
+
+    public function test_the_profile_of_a_candidate_is_edited_from_the_personal_data_center_or_the_process(): void
+    {
+        Http::fake(['portal.test/*' => Http::response($this->sealed(['success' => true]))]);
+        $this->account('pdc', $this->group('PDC', 'Ordinary', ['/recruitment_candidate_personal_data_center' => ['Edit']]), ['employee_no' => 'E001']);
+        $this->account('see', $this->group('SEE', 'Ordinary', ['/recruitment_candidate_personal_data_center' => []]), ['employee_no' => 'E002']);
+        $this->account('proc', $this->group('PRC', 'Ordinary', ['/recruitment_process' => ['Edit']]), ['employee_no' => 'E003']);
+        foreach (['pdc', 'proc'] as $who) {
+            $this->signIn($who)->assertOk();
+            $this->api('PUT', 'recruitment-portal/candidates/CAND1', ['nama_depan' => 'Rina'])->assertOk();
+            $this->api('PUT', 'recruitment-portal/candidates/CAND1/detail', ['jenis_kelamin' => 'P'])->assertOk();
+            $this->api('POST', 'recruitment-portal/candidates/CAND1/families', ['nama' => 'Ayah'])->assertOk();
+            $this->api('DELETE', 'recruitment-portal/candidates/CAND1/references/4')->assertOk();
+        }
+        $this->signIn('see')->assertOk();
+        $this->api('GET', 'recruitment-portal/candidates/CAND1/detail')->assertOk();
+        $this->api('PUT', 'recruitment-portal/candidates/CAND1/detail', ['jenis_kelamin' => 'P'])->assertStatus(403);
+        $this->api('PUT', 'recruitment-portal/candidates/CAND1/trainings/2', ['subjek' => 'x'])->assertStatus(403);
+        // the CPDC right does not reach the steps of the process
+        $this->signIn('pdc')->assertOk();
+        $this->api('POST', 'recruitment-portal/candidates/CAND1/steps/screening/result', ['hasil' => 'passed'])->assertStatus(403);
+    }
+
+    public function test_the_actions_of_a_step_need_the_buttons_of_the_old_rights(): void
+    {
+        Http::fake(['portal.test/*' => Http::response($this->sealed(['success' => true]))]);
+        $this->account('post', $this->group('PST', 'Ordinary', ['/recruitment_process' => ['Post']]), ['employee_no' => 'E001']);
+        $this->account('edit', $this->group('EDT', 'Ordinary', ['/recruitment_process' => ['Edit']]), ['employee_no' => 'E002']);
+        $this->signIn('post')->assertOk();
+        $this->api('POST', 'recruitment-portal/candidates/C1/steps/screening/result', ['hasil' => 'passed'])->assertOk();
+        $this->api('PUT', 'recruitment-portal/candidates/C1/screening-notes', ['catatan_screening' => 'ok ok ok ok'])->assertOk();
+        $this->api('POST', 'recruitment-portal/candidates/C1/forms/application_form/review', ['keputusan' => 'confirmed'])->assertStatus(403);
+        $this->api('POST', 'recruitment-portal/mcus/4/result', ['hasil' => 'fit'])->assertStatus(403);
+        $this->signIn('edit')->assertOk();
+        $this->api('POST', 'recruitment-portal/candidates/C1/steps/screening/result', ['hasil' => 'passed'])->assertStatus(403);
+        $this->api('POST', 'recruitment-portal/candidates/C1/forms/application_form/review', ['keputusan' => 'confirmed'])->assertOk();
+        $this->api('POST', 'recruitment-portal/mcus/4/result', ['hasil' => 'fit'])->assertOk();
+        $this->api('POST', 'recruitment-portal/mcus/4/cancel')->assertStatus(403);
+        $this->api('POST', 'recruitment-portal/candidates/manual', ['nama_depan' => 'x'])->assertStatus(403);
     }
 
     public function test_the_recruiters_are_the_users_whose_group_opens_recruitment_process(): void
@@ -103,11 +168,49 @@ class RecruitmentPortalTest extends HrisTestCase
         $this->api('GET', 'recruitment-recruiters')->assertStatus(403);
     }
 
+    public function test_the_rights_of_the_user_go_to_the_portal_as_the_keys_of_the_old_app(): void
+    {
+        Http::fake(['portal.test/*' => Http::response($this->sealed(['success' => true, 'data' => []]))]);
+        $this->account('mgr', $this->group('MGR', 'Ordinary', ['/recruitment_process' => ['Approve', 'Post'], '/recruitment_employee_request' => ['Post']]), ['employee_no' => 'E001']);
+        $this->signIn('mgr')->assertOk();
+        $keys = $this->api('GET', 'auth/me')->assertOk()->json('data.rec_keys');
+        foreach (['recruitment_process.view', 'recruitment_process.view_all', 'recruitment_employee_request.view_all', 'recruitment_process.pass_step', 'recruitment_employee_request.post_vacancy'] as $k) {
+            $this->assertContains($k, $keys);
+        }
+        $this->assertNotContains('recruitment_process.create', $keys);
+        $this->assertNotContains('recruitment_employee_request.od_verify', $keys);
+
+        $this->api('GET', 'recruitment-portal/candidates')->assertOk();
+        Http::assertSent(fn (Sent $r) => in_array('recruitment_process.view_all', explode(',', $r->header('X-Hris-Keys')[0] ?? ''), true));
+        // a master is read from any recruitment menu (dropdowns), but changed only on its own menu
+        $this->api('GET', 'recruitment-portal/alasan/dropdown?kategori=umum')->assertOk();
+        $this->api('POST', 'recruitment-portal/alasan', ['nama' => 'x'])->assertStatus(403);
+        $this->account('set', $this->group('SET', 'Ordinary', ['/recruitment_config/rejection_reason' => ['Add']]), ['employee_no' => 'E002']);
+        $this->signIn('set')->assertOk();
+        $this->api('POST', 'recruitment-portal/alasan', ['nama' => 'x'])->assertOk();
+        $this->api('PUT', 'recruitment-portal/alasan/A1', ['nama' => 'x'])->assertStatus(403);
+    }
+
     public function test_without_the_settings_the_portal_is_off(): void
     {
         config(['hris_portal.key' => '']);
         $this->account('rec1', $this->group('REC', 'Ordinary', ['/recruitment_process' => []]), ['employee_no' => 'E001']);
         $this->signIn('rec1')->assertOk();
         $this->api('GET', 'recruitment-portal/candidates')->assertStatus(503);
+    }
+    public function test_payroll_downloads_a_contract_letter_with_the_download_right_only(): void
+    {
+        Http::fake(['portal.test/api/onboardings/5/letter/pdf' => Http::response('%PDF-1.4 pkwt', 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'attachment; filename="PKWT_X.pdf"']),
+            'portal.test/*' => Http::response($this->sealed(['success' => true, 'data' => []]))]);
+        $this->account('pay', $this->group('PAY', 'Ordinary', ['/recruitment_contract_letter' => ['Export']]), ['employee_no' => 'E001']);
+        $this->account('see', $this->group('SEE', 'Ordinary', ['/recruitment_contract_letter' => []]), ['employee_no' => 'E002']);
+        $this->signIn('pay')->assertOk();
+        $this->api('GET', 'recruitment-portal/contract-letters')->assertOk();
+        $this->assertSame('%PDF-1.4 pkwt', $this->api('GET', 'recruitment-portal/onboardings/5/letter/pdf')->assertOk()->getContent());
+        // the right covers the letter, not the rest of the onboarding
+        $this->api('GET', 'recruitment-portal/onboardings/5')->assertStatus(403);
+        $this->signIn('see')->assertOk();
+        $this->api('GET', 'recruitment-portal/contract-letters')->assertOk();
+        $this->api('GET', 'recruitment-portal/onboardings/5/letter/pdf')->assertStatus(403);
     }
 }

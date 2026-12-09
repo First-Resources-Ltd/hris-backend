@@ -151,6 +151,12 @@ class BaseController extends Controller
         // return response($res, $code)->withHeaders($headers);
         // return Response::make($param, $code)->withHeaders($headers);
 
+        // a call of the HRIS Business Trip screens runs inside the HRIS request: stop here as exit() would, but give the answer back
+        // to HRIS (BusinessTripController) instead of ending the process
+        if (is_string(request()->attributes->get('hris_internal_nik'))) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response($content, $code, ['Content-Type' => 'application/json; charset=UTF-8']));
+        }
+
         /*Set response header*/
         header('Access-Control-Allow-Origin: *');
         // header("Cache-Control: public");
@@ -819,6 +825,11 @@ class BaseController extends Controller
 
     public function getNik($token)
     {
+        // a call of the HRIS Business Trip screens: the NIK of the HRIS user (set in this process only)
+        $internal = request()->attributes->get('hris_internal_nik');
+        if (is_string($internal) && $internal !== '') {
+            return $internal;
+        }
         $token_seperate = explode('|', $token);
 
         $pat = PersonalAccessTokenModel::where('id', $token_seperate[0])->first();

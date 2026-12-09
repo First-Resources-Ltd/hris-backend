@@ -4,6 +4,7 @@ namespace App\Services\Hris\Transactions;
 
 use App\Services\Hris\HrisTime;
 use App\Services\Hris\Offboarding;
+use App\Services\Hris\Payroll\Rules;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -25,7 +26,22 @@ class TerminationModule extends EmployeeModule
 
     public function problems(array $data, object $employee, ?int $id): array
     {
-        return $data['tanggal_efektif'] < $employee->join_date ? ['tanggal_efektif' => 'The effective date is before the join date.'] : [];
+        if ($data['tanggal_efektif'] < $employee->join_date) {
+            return ['tanggal_efektif' => 'The effective date is before the join date.'];
+        }
+        // Termination Policy › minimum resignation notice, for a reason of the category Voluntary (a resignation); before (QA,
+        // 08-12-2026) only the browser checked it, and only for the example code RSG that the masters do not have
+        $notice = (int) $this->policies->value('trm', 'notice');
+        $applied = (string) ($data['tanggal_pengajuan'] ?? '');
+        if ($id === null && $notice > 0 && $applied !== '' && Rules::days($applied, $data['tanggal_efektif']) < $notice) {
+            $reason = json_decode((string) DB::connection('hris')->table('master_records')->where('collection', '/__terminasi')
+                ->where('record_key', $data['kode_terminasi'])->where('status', '!=', 'Deleted')->value('data'), true) ?: [];
+            if (($reason['kategori'] ?? '') === 'Voluntary') {
+                return ['tanggal_efektif' => "A resignation needs $notice days notice between the Applied Date and the Effective Date (Termination Policy)."];
+            }
+        }
+
+        return [];
     }
 
     public function post(object $row, array $data, object $employee, object $user): array

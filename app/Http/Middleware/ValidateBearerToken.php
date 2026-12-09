@@ -18,6 +18,15 @@ class ValidateBearerToken
      */
     public function handle(Request $request, Closure $next)
     {
+        // a call of the HRIS Business Trip screens (BusinessTripController): HRIS signed the user in and checked the right; the
+        // attribute is set only in this process, a client cannot send it
+        $internal = $request->attributes->get('hris_internal_nik');
+        if (is_string($internal) && $internal !== '') {
+            $request->attributes->set('nik', $internal);
+
+            return $next($request);
+        }
+
         $token = $request->bearerToken();
         if (!$token) return $this->failed_auth();
 

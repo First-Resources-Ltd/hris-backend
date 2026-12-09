@@ -136,7 +136,7 @@ class DinasBookingRoundService
 
     public function passenger_fields($row): array
     {
-        return array_merge(self::PASSENGER_FIELDS, $row instanceof TrnDinasTransportModel ? ['nomor_tiket', 'kode_dinas_kelas_maskapai'] : ['nomor_booking']);
+        return array_merge(self::PASSENGER_FIELDS, $row instanceof TrnDinasTransportModel ? ['nomor_tiket', 'kode_dinas_kelas_maskapai', 'coa'] : ['nomor_booking', 'biaya_laundry']);
     }
 
     public function current_round($row): ?TrnDinasBookingRoundModel

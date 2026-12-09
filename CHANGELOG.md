@@ -9,10 +9,19 @@ The `Unreleased` block is generated: each commit runs `php scripts/changelog.php
 <!-- changelog-base: 7c1606d -->
 <!-- unreleased:start -->
 
+### Added
+
+- **hris:** recruitment and business trip from the old apps, termination notice and severance fields
+
 ### Fixed
 
 - **hris:** show approver and poster names, preview next numbers from the server
 - **hris:** keep every personal data center list on the server, fix rehire and labor cost
+
+### Other
+
+- HRIS: initial clean snapshot (code only, no data)
+- HRIS backend update 08-12-2026: ESS payslip from HRIS, BPJS membership history, loans per salary item (D01/D02), late-hire import fix, Salary by Schedule not prorated again, Labor Costing fix
 
 <!-- unreleased:end -->
 
